@@ -1,0 +1,20 @@
+# Local data store — never committed (DuckDB + Parquet land here)
+data_store/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Secrets — keys equal money (spec Part 16). Never in the repo.
+.env
+*.key
+secrets.yaml
+
+# OS
+.DS_Store

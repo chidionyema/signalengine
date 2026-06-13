@@ -1,0 +1,492 @@
+Systematic Signal Engine — Build Spec
+A free/open-source engine that runs many economically-motivated trading strategies as
+honestly-measured experiments across a basket (crypto → equities → FX → commodities),
+trades paper money against real markets with reconciliation, and emits signals with
+provenance. Algorithmic by default; LLMs only where they earn it; self-learning built so it
+improves rather than overfits. Built to run at ~£0 beyond optional LLM tokens.
+Part 0 — Purpose & the one principle
+What it is. A systematic strategy lab + signal generator. It generates strategies, validates
+them against out-of-sample evidence, runs survivors on paper money against live markets,
+reconciles the simulation against reality, and outputs signals carrying their own track record
+and risk bounds.
+The one principle that makes it useful. Every number the system reports is an out-of-
+sample number, and the validation harness is built first. Most builds do strategies first and
+testing last — that is how you get something that looks great and loses live. Here the
+harness is the spine; strategies plug into it.
+“Useful” defined honestly. A useful signal engine produces trustworthy, honestly-
+measured signals — where forward performance matches the backtest within reason. A
+correct verdict of “no edge here” is a useful output: it stops you trading noise. Profit is the
+hope; trustworthy measurement is the deliverable.
+Part 1 — Operating principles (the constraints that shape
+everything)
+1. Free / open-source first. Every component except optional LLM tokens runs at zero
+cost (Part 13). Data is fetched once and cached locally.
+2. Algorithmic where determinism matters; agents where they genuinely add value —
+cost-aware. Numeric/validation work that must be reproducible stays plain code.
+Beyond that, use agents (Gemini, Claude Code, DeepSeek) wherever they genuinely
+improve the process, watching token spend (Part 7).
+3. Cost-aware, single source of truth. One cost model, used identically in backtest,
+forward-test and paper (Part 5). Nothing is judged on anything but net-of-cost returns.
+4. Deterministic, reproducible core. The numeric pipeline never calls an LLM live; LLM
+outputs are pre-computed, cached features. A backtest re-run gives identical results.
+5. Honest measurement over optimism. Pessimistic costs, locked holdouts, trial-count
+penalties. The system is designed to resist fooling itself, because that is the only failure
+that matters here.
+Part 2 — Architecture
+Everything left of the strategy library is data engineering; the harness is the centre; the
+loops feed back under strict out-of-sample discipline.
+[data sources] ──fetch once──► [local store: DuckDB + Parquet]
+        │                              │
+        │                    ┌─────────┴───────────┐
+        │                    ▼                     ▼
+        │            [numeric features]   [LLM features: news/filings → cached signals]
+        │                    └──────────┬──────────┘
+        ▼                               ▼
+                              [STRATEGY LIBRARY]  (each: thesis + rules + params)
+                                        │
+                                        ▼
+                       [VALIDATION HARNESS]  ◄── the spine (Part 6)
+                  walk-forward · purged CV · deflated Sharpe · robustness
+                                        │ promote only survivors
+                                        ▼
+                  [PAPER EXECUTION] ──orders──► [broker paper account]
+                        │                               │
+                        └────── [RECONCILIATION] ◄──────┘   (Part 8)
+                                  ledger vs broker · modelled vs realised cost
+                                        │ calibrates
+                                        ▼
+                        [RISK / PORTFOLIO]  vol-target · caps · correlation (Part 9)
+                                        │
+                                        ▼
+                        [SIGNAL OUTPUT]  with provenance (Part 11)
+                                        ▲
+                        [SELF-LEARNING LOOPS] ── safe-to-learn + gated promotion (Part 10)
+Part 3 — Data layer
+Sources (all free): prices — yfinance, Stooq, Alpha Vantage (free key), CCXT (crypto
+exchanges); fundamentals — SEC EDGAR (filings), SimFin, Financial Modeling Prep (free
+tier); macro — FRED; news — GDELT (free, large), Finnhub (free tier), RSS.
+Store once, never re-pay. Persist everything to local Parquet via DuckDB. The engine
+reads from the local store; network calls are an ingestion job, not part of backtests. This
+controls cost and rate limits and makes runs reproducible.
+Correctness is half the battle (non-negotiable):
+Point-in-time: align fundamentals to their filing/release timestamp, not the period they
+describe. News aligned to publish time.
+No survivorship bias: include delisted/renamed instruments in historical universes.
+No lookahead: a feature at time t may use only data available at t. This single rule,
+broken, fakes most “great” backtests.
+Data contract (per bar/event): symbol, timestamp_utc, open/high/low/close/volume,
+source, as_of — plus typed fundamental and news tables keyed by as_of.
+Part 4 — Strategy layer
+Interface (uniform, so the harness and agents can treat all strategies identically):
+Every strategy carries an economic thesis, written before testing. A one-paragraph
+reason it should work — a risk premium, a structural quirk, a behavioural bias. A rule with no
+reason to exist is a curve-fit waiting to happen, and the thesis is what later tells you whether
+a surviving result is signal or luck.
+Families to populate the library (your ~50 live here): technical (momentum, mean-
+reversion, breakout, carry, vol), fundamental (value, quality, growth factors), event/news-
+driven (sentiment shifts, earnings surprise, macro-release reactions). Running many is fine
+— the multiple-testing correction in Part 6 is what makes “many” safe.
+Strategy:
+  meta:    { name, thesis, asset_classes, frequency, params: {...}, param_ranges: {...} }
+  features(data, as_of) -> feature_frame        # deterministic
+  target_position(features, params) -> weight   # in [-1, 1] per instrument
+Part 5 — Cost model (single source of truth)
+One object, imported everywhere — backtest, forward-test, paper. No surface may estimate
+costs differently.
+Components: commission/fees, bid-ask spread, slippage (size- and volatility-scaled),
+market impact (for larger size), financing/borrow/overnight, FX conversion.
+Rules:
+Every P&L figure is net of costs. Gross numbers are never shown alone.
+Costs are set pessimistically by default; they are later calibrated down only by
+reconciliation evidence (Part 8), never up by hope.
+A strategy must clear costs with margin to advance — marginal-after-cost edges are
+treated as no edge.
+Part 6 — The validation harness (the spine)
+This is the part that makes the engine useful. Build it first.
+Locked holdout. Carve off a final slice of history. You look at it once, at the very end,
+and never tune on it.
+Walk-forward. Fit/select on a training window, test on the next unseen window, roll
+forward. The system’s real performance estimate is the stitched-together out-of-
+sample segments — not the full-history backtest.
+Purged & embargoed cross-validation (CPCV). For time series, purge overlapping
+samples and embargo a gap around test folds so no information leaks across the split
+(López de Prado’s method).
+Multiple-testing correction (the defence against “many strategies × params =
+lucky winners”). Maintain a trial log of every configuration ever evaluated. Score with
+the Deflated Sharpe Ratio, which discounts an observed Sharpe for the number of
+trials and for non-normal returns. Also support minimum track-record length (how
+long a record is needed to trust a Sharpe) and a reality-check / SPA test for data-
+snooping. (mlfinlab is now commercial — implement these yourself; the formulas are
+public and short.)
+Robustness, not knife-edges. A real edge sits on a broad parameter plateau, not a
+sharp peak. Test parameter perturbation, multiple sub-periods, and distinct regimes
+(bull/bear, high/low vol). Bootstrap/Monte-Carlo the trade sequence to get a
+distribution of returns and drawdowns, not a single lucky path.
+Promotion gate (what a strategy must pass to advance): positive net-of-cost walk-
+forward performance, a deflated Sharpe that stays significant given the trial count, a robust
+parameter plateau, and survival across regimes. Fail any → it does not advance.
+Part 7 — Agents & LLM usage (use where they earn it, cost-
+aware)
+Stance. Don’t be precious about avoiding agents — use them wherever they genuinely
+improve the process. Two guardrails only: watch token spend, and keep the reproducible
+core deterministic (the hard rule below).
+Build-time vs run-time — different tools:
+Building the system: use the coding agents you already have — Claude Code, Gemini,
+DeepSeek. DeepSeek is near-free for bulk/iterative work, Claude Code for planning and
+tricky logic, Gemini’s free tier for the rest.
+Run-time (inside the engine): LLM calls that run repeatedly are the cost centre, so
+apply the ladder and caching below.
+Where agents earn their keep at run-time:
+News/filings → structured features: sentiment, event extraction, surprise-vs-
+consensus → typed, cached features.
+Hypothesis generation: propose new economically-motivated strategies with rationale
+(the harness judges them).
+Research digests / anomaly triage: summarise what changed, flag oddities for you to
+look at.
+Anywhere else it clearly beats code on quality — judged case by case, not by dogma.
+Cost-aware ladder (run-time): cheap/fast classical NLP (lexicon, FinBERT) on the firehose
+→ a cheap cloud model (DeepSeek, Gemini Flash) for harder items → a stronger model
+(Gemini Pro / Claude) only for the hardest. Cache every output (parse a headline once,
+store it) so you never pay twice. Track token spend as a first-class metric with a budget
+alarm (Part 17). No local Ollama needed — the cheap cloud models undercut the hassle.
+The one hard rule — determinism boundary (correctness, not anti-agent): the numeric
+backtest/validation core never calls an LLM live. Agents run in ingestion and research,
+writing cached features and proposals; the core consumes those deterministically, so a
+backtest re-run gives identical results. This is a reproducibility requirement, not a limit on
+using agents.
+Part 8 — Paper money + real markets + reconciliation
+The bridge that keeps the simulation honest against reality.
+Flow. The engine emits intended orders from signals. A paper layer fills them against real
+prices plus the cost model. Where possible, route the orders to a broker paper account
+(Alpaca paper, Binance testnet, OANDA practice) so the broker’s own fill engine does the
+simulating — more realistic than your own.
+Reconciliation (its own subsystem, run on a schedule):
+Ledger reconciliation: your internal positions / cash / P&L vs the broker paper account.
+Any mismatch is flagged and explained.
+Cost reconciliation: your modelled slippage vs the realised paper fill vs where the
+market itself traded. The gap is the truth about your assumptions.
+Calibration feedback: realised-vs-modelled cost data updates the cost model (Part 5)
+over time — a safe form of learning (you are measuring reality, not predicting prices).
+Overfit detector: paper-forward P&L is compared to the backtest expectation. Tracking
+㱺 real. Falling off a cliff 㱺 overfit — caught early, with fake money.
+Part 9 — Risk & portfolio
+Position sizing: volatility-targeted (scale to a target risk), conservative — no full-Kelly
+heroics.
+Guardrails: per-strategy and portfolio drawdown kill-switches, leverage caps, per-
+instrument and per-sector exposure caps, max gross/net.
+Portfolio construction by correlation. Combine strategies on their correlation, not
+their solo Sharpe: a basket of weakly-correlated mediocre edges beats one fragile
+strong one — diversification is the only free lunch here. Actively detect strategies that
+are secretly the same bet and de-duplicate exposure.
+Part 10 — Self-learning (built to improve, not to overfit)
+The system learns — but two kinds of learning are kept strictly apart.
+Safe to learn (measuring observable reality — adapt freely):
+cost/slippage calibration from reconciliation,
+volatility and regime estimates,
+position sizing from realised volatility,
+meta-learning over the research process: track which hypothesis types survive
+validation and which die, and steer the LLM hypothesis-generator toward fruitful
+directions (soft guidance, never a ban — same discipline as the Prospector engine).
+Gated hard (predicting prices — never tune to the past):
+Any change to a strategy’s prediction parameters is proposed on training data only and
+is promoted only if it survives genuinely forward, unseen paper data.
+Strategy lifecycle: candidate → backtest-validated → paper-forward → live-signal
+→ retired. The system “learns” by promoting what proves itself forward and retiring
+what decays — selection on out-of-sample evidence, which improves the system
+without curve-fitting it.
+Governing constraints on the loop: the optimiser’s objective is always a leakage-free,
+deflated (trial-penalised) metric — never raw backtest P&L; the agent is walled off from
+the locked holdout; the search space and trial count are capped and logged; the live-
+forward record is the final arbiter. Result: the engine gets better-calibrated and keeps
+only survivors over time, while structurally unable to reward fitting the past.
+Part 11 — Signal output
+Each emitted signal ships with provenance, which is what makes it trustworthy:
+Signals inherit the portfolio guardrails (Part 9). A signal from a strategy not yet through
+paper-forward is labelled experimental and sized at zero / display-only.
+Signal: {
+  instrument, direction, size (risk-scaled), horizon,
+  strategy, thesis,
+  track_record: { out_of_sample_sharpe (deflated), hit_rate, max_dd, n_trades, since },
+  confidence, risk_bounds, costs_assumed, generated_at
+}
+Note: for personal use this is research tooling. If you ever distribute or sell signals to others,
+that can enter FCA-regulated investment-advice territory — worth checking before that
+step. The build itself is unaffected.
+Part 12 — Repo layout
+signal-engine/
+  README.md                  # this spec, condensed
+  config.yaml                # Part 13
+  pyproject.toml
+  data/
+    ingest/                  # source adapters (yfinance, ccxt, edgar, fred, gdelt...)
+    calendar.py              # economic-calendar feed: earnings, CPI/NFP, rate decisions (Part 15)
+    news_stream.py           # daily/intraday polling + dedup/novelty detection (Part 15)
+    store.py                 # DuckDB + Parquet read/write, point-in-time helpers
+  features/
+    numeric.py               # deterministic technical/fundamental features
+    llm/                     # news/filing parsers (cached); prompt templates (Part 13B)
+    news_features.py         # stream -> structured features; cheap-NLP first, LLM for hard cases (Part 15)
+  strategies/                # one module per strategy; uniform interface (Part 4)
+  costs/cost_model.py        # single source of truth (Part 5)
+  validation/
+    walkforward.py
+    cpcv.py                  # purged/embargoed CV
+    deflated_sharpe.py       # + min track-record length, reality-check
+    robustness.py            # plateau, regime, bootstrap/Monte-Carlo
+    trial_log.py             # every config tried (feeds deflation)
+  execution/
+    venue.py                 # abstract ExecutionVenue interface — paper & live behind it (Part 16)
+    paper.py                 # PaperVenue: internal sim or broker testnet
+    live.py                  # LiveVenue: real broker (same API, different endpoint/key) (Part 16)
+    brokers/                 # alpaca, binance(_testnet), oanda adapters (paper + live)
+    pretrade.py              # always-on risk gate: caps + fat-finger checks (Part 16)
+    oms.py                   # order state machine: partial fills, retries, idempotency (Part 16)
+    killswitch.py            # flatten-all-and-halt; manual + automatic (Part 16)
+  reconciliation/recon.py    # ledger + cost reconciliation; halt-on-discrepancy; calibration feedback
+  portfolio/
+    risk.py                  # sizing, caps, kill-switches, correlation combine
+    overlay.py               # regime/vol + calendar risk overlay: scales exposure, not strategies (Part 15)
+    rebalance.py             # cost-gated rebalance on schedule + triggers (Part 15)
+  learning/
+    lifecycle.py             # candidate->...->retired promotion/demotion
+    meta.py                  # hypothesis-type survival tracking
+  signals/output.py          # provenance-carrying signals
+Part 13 — Reference
+13A — config.yaml (sketch)
+  agents/                    # Gemini/Claude/DeepSeek: hypothesis-gen, news, research, triage; cached, cost-tracked (Part 7)
+  obs/                       # observability from day 0 (Part 17)
+    logging.py               # structured JSON logs of every decision/order/fill/error
+    metrics.py               # P&L, Sharpe, dd, turnover, slippage realised-vs-modelled, data freshness, LLM spend
+    dashboards/              # portfolio state, live-vs-backtest, reconciliation, overfit detector
+    alerts.py                # errors, breaches, disconnects, data gaps, budget alarms -> Telegram/email
+    health.py                # heartbeats + health checks; recovery
+  scheduler/                 # cron/Prefect jobs: ingest, validate, paper, reconcile — idempotent, self-recovering
+budget: { llm: minimal }            # local model preferred; cache everything
+universe:
+  start_with: crypto                # one asset class first (free data + 24/7 + testnet)
+  expand_to: [us_equities, fx, commodities]
+data: { store: duckdb_parquet, point_in_time: true, survivorship_safe: true }
+costs:                              # pessimistic defaults; calibrated by reconciliation
+  commission_bps: 5
+  spread_model: book_or_proxy
+  slippage_model: vol_size_scaled
+  financing: true
+validation:
+  scheme: walk_forward
+  cv: cpcv
+  metric: deflated_sharpe           # NOT raw sharpe
+  trial_log: true
+  holdout: locked_final_slice
+  min_plateau: true
+  regimes: [bull, bear, high_vol, low_vol]
+llm:
+  policy: use_where_it_earns_it       # cost-aware, not restrictive
+  build_agents: [claude_code, gemini, deepseek]
+  runtime_ladder: [lexicon, finbert, deepseek, gemini_flash, gemini_pro_or_claude]
+  cache: true
+  spend_budget: { daily_cap_usd: 2, alarm: true }    # token spend is a tracked metric (Part 17)
+  used_in: [ingestion, research]      # numeric core stays deterministic
+paper:
+  brokers: [alpaca_paper, binance_testnet, oanda_practice]
+  reconcile: { ledger: true, costs: true, schedule: daily }
+information:                          # Part 15 — live news/fundamental loop
+  calendar: true                      # earnings, CPI/NFP, rate decisions
+13B — LLM prompt templates (used only in ingestion; outputs cached)
+news_to_features.md
+hypothesis_gen.md
+13C — Free / low-cost stack
+Data: yfinance, Stooq, Alpha Vantage, CCXT, SEC EDGAR, SimFin, FMP (free tier), FRED,
+  news: { cadence: { daily: true, intraday_minutes: 15 }, dedup: true, novelty_only: true }
+  overlay: { regime: true, derisk_into_events: true }   # scales exposure, never strategy logic
+execution:                            # Part 16 — paper now, live later, same interface
+  venue: paper                        # switching to live is a one-line credential change
+  pretrade_gate: { max_order: true, leverage: true, exposure: true, fat_finger: true, killswitch: true }
+  capital_ramp: [paper_forward, tiny_real, scaled_within_caps]   # money you can lose; last step
+  api_keys: trading_only_no_withdrawal
+risk:
+  sizing: vol_target
+  caps: { leverage: 2, per_instrument: 0.1, portfolio_dd_killswitch: 0.15 }
+  combine: correlation_aware
+learning:
+  safe: [cost_calibration, vol_regime, sizing, hypothesis_meta]
+  gated: price_prediction_params    # promote only on forward/out-of-sample
+  lifecycle: [candidate, backtest_validated, paper_forward, live_signal, retired]
+schedule: { ingest: daily, validate: weekly, paper: continuous, reconcile: daily }
+observability:                        # Part 17 — built in from day 0
+  logging: structured_json
+  metrics: [pnl, sharpe, drawdown, turnover, slippage_realised_vs_modelled, data_freshness, llm_spend, uptime]
+  dashboards: true
+  alerts: { channels: [telegram, email], on: [error, limit_breach, disconnect, data_gap, recon_mismatch, budget] }
+  health: { heartbeats: true, auto_recover: true }
+SYSTEM: You convert a single news item into structured trading-relevant features.
+Be conservative; if unclear, return neutral/low confidence. No prose.
+USER: Item: {headline + body}   Instrument(s): {symbols}   Published: {ts}
+Output ONLY: {"sentiment": -1..1, "event_type": "...", "surprise": -1..1,
+ "horizon": "intraday|days|weeks", "confidence": 0..1}
+SYSTEM: You propose ONE economically-motivated trading strategy hypothesis. It must
+have a stated reason it should work (risk premium, structural quirk, behavioural bias).
+Do not optimise or claim performance; the validation harness will judge it.
+USER: Asset class: {class}   Available features: {feature_list}
+Recent surviving hypothesis types (steer toward, don't copy): {meta_survivors}
+Output ONLY: {"name": "...", "thesis": "...", "rules": "...", "params": {...}, "param_ranges": {...}}
+GDELT, Finnhub. Store: DuckDB, Parquet. Engine/backtest: Backtrader, NautilusTrader,
+Zipline-reloaded, or LEAN run locally (VectorBT open core for fast sweeps). Stats: numpy,
+pandas, polars, scipy, statsmodels, scikit-learn. Paper/live: Alpaca, Binance (testnet + live),
+OANDA. Agents/LLM: Claude Code, Gemini, DeepSeek to build; DeepSeek + Gemini
+Flash cheap at run-time, FinBERT/lexicon for the firehose. Observability: structured logging
+(Loki or files), Prometheus + Grafana or a lightweight DuckDB-backed dashboard,
+Telegram/email alerts. Orchestration: cron or Prefect/Dagster, Docker (auto-restart).
+Part 14 — Build order & acceptance
+Sequence (prove the loop before scaling): 0. Observability scaffold first (Part 17) —
+structured logging, a metrics sink, health heartbeats and alerts. Thin, but in place from day
+0 so everything after is observable, not bolted on later.
+1. Harness + cost model + one strategy on one asset class (crypto via CCXT + Binance
+testnet, or US equities via Alpaca paper) — end to end.
+2. Add the validation stats (walk-forward, CPCV, deflated Sharpe, trial log).
+3. Add paper execution + reconciliation; confirm ledger and cost reconciliation work.
+4. Grow the strategy library; add LLM news features and hypothesis-gen (cached,
+gated).
+5. Add portfolio/risk (correlation combine, kill-switches) and the live information loop —
+news/fundamental ingestion, economic calendar, regime overlay (Part 15).
+6. Add the self-learning lifecycle (promotion on forward evidence; safe calibration loops).
+7. Expand the basket to FX and commodities.
+8. Live execution path (Part 16) — build and paper-test the venue interface, pre-trade
+gate, OMS and kill-switch, then the gated capital ramp (paper-forward → tiny real →
+scaled). Last, and only with money you can lose.
+Acceptance — how you’ll know it’s useful (not self-deluding):
+The harness reports out-of-sample numbers (walk-forward + deflated), never raw in-
+sample.
+Reconciliation matches: internal ledger and broker paper account agree; cost gaps are
+explained and fed back.
+Paper-forward tracks the backtest within tolerance for a promoted strategy — the
+overfit detector is green.
+A strategy becomes a live signal only after surviving forward paper on unseen data.
+“No edge” outcomes are recorded honestly and retire the strategy, rather than being
+tuned away.
+First milestone (do this before anything else): build the harness, run one momentum
+strategy on one instrument, and confirm walk-forward + deflated Sharpe + paper-forward
+reconciliation all work end to end. If that loop is sound and honest, everything else is
+additive. If it isn’t, fix it before adding a single strategy.
+Part 15 — Live information loop (news & fundamentals)
+How fresh information at daily/intraday cadence feeds the system — without letting it overfit
+to headlines. The governing rule is to be clear about what fresh information may change,
+and how fast.
+Three loops, never conflated
+Positions — intraday/daily, fast, deterministic. News and new fundamentals are
+inputs to already-validated strategies. When information arrives, event-driven strategies
+recompute target positions. That is not changing a strategy; it is the strategy doing its
+job on new data, and it can run near-real-time.
+Exposure — continuous, rules-based. A separate risk/regime overlay scales gross
+exposure down in high-vol or stressed conditions and around major scheduled events.
+Deterministic de-risking, not strategy change.
+Strategy logic — slow, gated, offline. Rules and parameters change only through the
+validation harness (Part 6), promoted on out-of-sample evidence (Part 10). News never
+retunes a strategy live — that is real-time overfitting.
+So “adjust to news” lives in the first two loops; “adjust strategies” lives in the third. That
+separation is what lets the engine be aggressively news-reactive without fooling itself.
+Fundamentals
+Slow fundamentals (earnings, balance-sheet, valuation, FRED macro) update on
+release schedule and feed factor strategies (value/quality/growth) and regime context —
+point-in-time, no lookahead (Part 3).
+Event fundamentals (earnings, CPI, NFP, rate decisions) are scheduled events. An
+economic-calendar feed (data/ingest/calendar.py) tells the system what is coming
+— it drives event strategies and tells the overlay to cut exposure into uncertain prints.
+LLM role is narrow: turn filings/transcripts/releases into structured features (guidance
+tone, surprise-vs-consensus), cached. It extracts features; it does not decide to change
+strategies.
+News — daily and intraday
+A polling pipeline (data/ingest/news_stream.py) at the needed cadence
+(GDELT/RSS/Finnhub; poll every N minutes for intraday). Each item → structured
+features (sentiment, event type, surprise, affected instruments, horizon), cached
+(features/news_features.py).
+Cost discipline: cheap/fast NLP on the firehose; escalate an LLM only for high-impact
+items (Part 7 ladder). Dedup + novelty detection — a repeated story is not new
+information, and stale news is noise.
+Latency lane you can win: you will not out-race HFT to a headline in milliseconds, so
+news strategies target edges that persist over minutes-to-days — post-earnings drift,
+sentiment momentum, slower repricing — not millisecond races. A capacity choice, not a
+limitation.
+News features feed the event strategies (validated rules for how to act) and the risk
+overlay (sentiment/vol spike → de-risk).
+Portfolio consumption
+Aggregate every strategy’s target into one portfolio: weight by out-of-sample track
+record and correlation (Part 9), vol-target to a risk budget, enforce caps and kill-
+switches.
+Rebalance (portfolio/rebalance.py) on a schedule and on triggers (a signal flips, a
+limit breaches, a major event) — but turnover/cost-gated: every rebalance pays costs,
+so trade only when expected benefit clears the cost (Part 5).
+The regime overlay (portfolio/overlay.py) sits on top, scaling total risk with
+measured volatility and the calendar.
+Part 16 — Live execution path (paper now, real later)
+Built so that going live is a config switch, not a rewrite — the same pluggable pattern as the
+rest of the system: execution is an interface; paper and live are two implementations
+behind it.
+The interface that makes it nearly free
+The engine emits intended orders to an abstract ExecutionVenue (place_order,
+cancel, positions, fills, account). Strategies, validation, risk and portfolio code sit
+above it and never know which venue is behind it.
+PaperVenue (internal sim or broker testnet) and LiveVenue (real broker) implement the
+same interface. Most brokers — Alpaca, OANDA, IBKR, Binance — use the same API for
+paper and live; the difference is often just an endpoint and a key, so the switch is
+frequently a one-line credential change.
+The ledger and reconciliation (Part 8) already sit above the venue, so they work
+identically live — and matter far more there.
+Parts that must be solid before real money (build and battle-test them on
+paper)
+Pre-trade risk gate, always on (execution/pretrade.py). Between signal and order:
+position/size/leverage/exposure caps, drawdown kill-switch, and fat-finger checks that
+reject absurd orders. Identical paper and live; live is where it saves you.
+Order state machine (execution/oms.py). Partial fills, rejections, retries, reconnects,
+and idempotent submission so a retry never doubles an order. Paper forgives
+sloppiness here; live does not.
+Reconciliation as a halt condition. Live, the broker is the source of truth — reconcile
+positions/cash/fills continuously, and on any discrepancy stop and alert rather than
+trade on a wrong picture.
+Kill-switch + alerting (execution/killswitch.py). A one-command and automatic
+flatten-everything-and-stop, plus real-time alerts on errors, breaches and disconnects.
+Build it early.
+Secrets/security. Keys equal money. Proper secrets handling (never in the repo), and
+scope API keys to trading only, no withdrawal where the broker allows — a simple,
+large safety win.
+Going live as a ramp, not a switch
+Do not jump from paper to size. Make “go live” a gated, evidence-driven ramp — the same
+logic as promoting a strategy (Part 10):
+1. Paper-forward until it tracks the backtest over a meaningful period.
+2. Tiny real capital — money you can lose — to test what paper cannot fake: real fills, real
+slippage, partial executions, and the psychology of real P&L.
+3. Scale up only as live results keep matching expectation, inside hard caps.
+Real capital is the last step, with money you can afford to lose, after the system has earned
+it on paper and at tiny size. The clean architecture makes going live easy — which is exactly
+why the discipline must live in the ramp, not the code.
+Regulatory note: trading your own account this way is fine. Managing anyone else’s money,
+or selling signals to others (Part 11), is where FCA regulation comes in — a separate step to
+check before taking it.
+Part 17 — Observability & operations (built in from day 0)
+You can’t trust a system you can’t see, and the overfit detector, reconciliation and cost
+control all depend on observability existing from the start — so this is scaffolded on day 0
+(Part 14, step 0), thin at first and grown alongside everything else, never bolted on later.
+Structured logging. Every decision, signal, order, fill, reconciliation result and error is
+logged as structured JSON with context (strategy, instrument, timestamps, ids) —
+queryable, not free-text. This is also the audit trail that makes any result reproducible and
+disputable.
+Metrics (time-series). Track and chart: per-strategy and portfolio P&L, Sharpe (deflated),
+drawdown, turnover, realised-vs-modelled slippage (the cost-model truth signal), live-vs-
+backtest tracking (the overfit detector), data freshness/coverage, LLM token spend, and
+system uptime/latency. A lightweight store is fine — Prometheus+Grafana, or even DuckDB
+behind a small dashboard.
+Dashboards. Current portfolio state and exposures, strategy lifecycle states (candidate→…
+→retired), reconciliation status, and the live-vs-expectation chart per promoted strategy.
+One screen to answer “is it healthy and is it still real?”
+Alerting. Push (Telegram/email — free) on: errors and exceptions, risk-limit breaches,
+broker disconnects, data gaps/stale feeds, reconciliation mismatches (which also halt
+trading, Part 16), and LLM budget breaches. Alerts are actionable, not noise.
+Health & heartbeats. Each scheduled job emits a heartbeat; missing heartbeats alert.
+Health checks confirm data is fresh, jobs completed, and the venue connection is alive.
+Seamless operation. Jobs are idempotent and self-recovering — they catch up after
+downtime rather than needing a babysitter. Graceful degradation: a failed data source or
+LLM call downgrades that input (and logs/alerts), it never crashes a run. Run under a
+supervisor (systemd / Docker auto-restart). The target is a system that runs unattended and
+tells you when it needs you — not one you watch.
+Cost observability (ties to Part 7). Token spend is a first-class metric with a daily budget
+alarm, so “use agents where they earn it” stays honest — you see exactly what each agent
+use costs and can cut anything that isn’t paying for itself.

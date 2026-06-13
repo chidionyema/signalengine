@@ -1,0 +1,61 @@
+# Signal Engine config — single source of operating parameters (spec Part 13A).
+# M1 reads this subset; later milestones extend it. Costs are pessimistic by default and are
+# only calibrated DOWN by reconciliation evidence (spec Part 5), never up by hope.
+
+universe:
+  start_with: crypto              # one asset class first: free data, 24/7, real testnet
+  instruments: ["BTC/USDT"]
+  bar: 1d
+
+data:
+  store: duckdb_parquet
+  point_in_time: true
+  survivorship_safe: true
+  path: data_store               # gitignored local store
+
+costs:                            # pessimistic defaults; calibrated by reconciliation (Part 8)
+  commission_bps: 5
+  spread_model: book_or_proxy
+  slippage_model: vol_size_scaled
+  financing: true
+
+validation:
+  scheme: walk_forward
+  cv: cpcv
+  metric: deflated_sharpe         # NOT raw sharpe — the multiple-testing defence
+  trial_log: true
+  holdout: locked_final_slice     # carved off; read only in an explicit --final-eval run
+  train_bars: 365
+  test_bars: 90
+  step_bars: 90
+  embargo_bars: 5
+  regimes: [bull, bear, high_vol, low_vol]   # used from M2
+
+paper:
+  venue: internal_sim             # M1 default; binance_testnet is the second impl
+  brokers: [binance_testnet]
+  reconcile:
+    ledger: true
+    costs: true
+    schedule: daily
+
+risk:
+  sizing: vol_target
+  caps:
+    leverage: 2
+    per_instrument: 0.1
+    portfolio_dd_killswitch: 0.15
+  combine: correlation_aware      # used from M4
+
+llm:                              # numeric core stays deterministic; LLM only in ingestion/research
+  policy: use_where_it_earns_it
+  used_in: [ingestion, research]
+  cache: true
+  spend_budget:
+    daily_cap_usd: 2
+    alarm: true
+
+obs:
+  logging: structured_json
+  alerts:
+    channels: [log]               # telegram/email wired in later milestones
