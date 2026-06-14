@@ -163,3 +163,60 @@ def calculate_vol_ratio(
     return filtered.with_columns(
         (short_vol / long_vol).alias(f"vol_ratio_{short_days}_{long_days}")
     )
+
+
+def calculate_macd(
+    df: pl.DataFrame, fast: int, slow: int, signal: int, as_of: datetime.datetime
+) -> pl.DataFrame:
+    """MACD histogram = EMA_fast(close) - EMA_slow(close), minus its own EMA_signal.
+
+    A positive histogram => fast EMA above slow EMA and accelerating (uptrend strengthening);
+    negative => the mirror (downtrend). The histogram is the standard practitioner refinement
+    of a raw MA crossover: it fires on the *change* of the spread, not the spread itself, so
+    it enters trends earlier and with fewer whipsaw trades.
+
+    `ewm_mean(..., adjust=False)` is a causal exponential moving average — it only consumes
+    rows at or before the current bar, so no lookahead shift is needed. Empty/invalid
+    parameter combinations (`fast >= slow`, `signal < 1`) are contract violations by the
+    caller, not primitive crashes: we return the filtered frame unchanged so the strategy
+    layer can detect the missing column and treat it as "feature unavailable".
+    """
+    filtered = _filtered_sorted(df, as_of)
+    if filtered.is_empty():
+        return filtered
+    if fast >= slow or signal < 1:
+        return filtered
+
+    ema_fast = pl.col("close").ewm_mean(span=fast, adjust=False)
+    ema_slow = pl.col("close").ewm_mean(span=slow, adjust=False)
+    macd = ema_fast - ema_slow
+    macd_signal = macd.ewm_mean(span=signal, adjust=False)
+    hist = macd - macd_signal
+    return filtered.with_columns(hist.alias(f"macd_hist_{fast}_{slow}_{signal}"))
+
+
+def calculate_atr(
+    df: pl.DataFrame, window: int, as_of: datetime.datetime
+) -> pl.DataFrame:
+    """Average True Range over a rolling window — a vol/regime primitive.
+
+    True range per bar = max(high - low, |high - prev_close|, |low - prev_close|). The
+    `shift(1)` on close is INSIDE the expression (it reads only the prior row), so the
+    primitive is trailing by construction. We do NOT shift the resulting TR column — that
+    would drop the first bar's value, which is legitimate (its TR is just `high - low`
+    because both |high - prev_close| and |low - prev_close| are null and ignored by
+    `max_horizontal`). The rolling mean of TR is the ATR.
+    """
+    filtered = _filtered_sorted(df, as_of)
+    if filtered.is_empty():
+        return filtered
+
+    prev_close = pl.col("close").shift(1)
+    tr = pl.max_horizontal(
+        pl.col("high") - pl.col("low"),
+        (pl.col("high") - prev_close).abs(),
+        (pl.col("low") - prev_close).abs(),
+    )
+    return filtered.with_columns(
+        tr.rolling_mean(window_size=window).alias(f"atr_{window}d")
+    )
