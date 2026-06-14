@@ -94,3 +94,71 @@ def read_ohlcv(
         return pl.DataFrame()
 
     return df
+
+
+def read_ohlcv_many(
+    symbols: list[str],
+    *,
+    as_of: datetime.datetime | None = None,
+) -> dict[str, pl.DataFrame]:
+    """
+    Read OHLCV data for many symbols in a single columnar pass.
+
+    This batches the IO: instead of N independent eager reads (one per symbol),
+    it scans the whole `ohlcv/` tree once with DuckDB, pushing both the symbol
+    set and the `as_of` no-lookahead predicate down into the parquet scan, then
+    splits the result by symbol in-memory. At hundreds of symbols this is the
+    difference that keeps read latency flat.
+
+    Each returned frame is shaped IDENTICALLY to ``read_ohlcv`` for that symbol
+    (same columns/dtypes, sorted by ``timestamp_utc``), so callers can rely on
+    ``read_ohlcv_many(syms, as_of=t)[s]`` equalling ``read_ohlcv(s, as_of=t)``.
+    Symbols with no rows are omitted from the returned dict.
+    """
+    if not symbols:
+        return {}
+
+    settings = get_settings()
+    store_path = settings.store_path
+
+    # Map sanitised symbol -> canonical request spelling. We filter the scan on
+    # the file's canonical `symbol` column (hive_partitioning=false, same as
+    # read_ohlcv), but dedupe by the canonical value to honour the requested set.
+    requested: dict[str, str] = {}
+    for sym in symbols:
+        requested.setdefault(sym, sym)
+
+    glob_path = store_path / "ohlcv" / "asset_class=*" / "symbol=*" / "*.parquet"
+
+    # Quote canonical symbols for an IN (...) predicate; single-quote escaping
+    # mirrors the inline-string approach already used by read_ohlcv.
+    quoted = ", ".join("'" + s.replace("'", "''") + "'" for s in requested)
+    query = (
+        "SELECT symbol, timestamp_utc, open, high, low, close, volume, source, as_of "
+        f"FROM read_parquet('{glob_path}', hive_partitioning=false) "
+        f"WHERE symbol IN ({quoted})"
+    )
+    if as_of:
+        # P0 Rule: No lookahead — same predicate as read_ohlcv.
+        query += f" AND timestamp_utc <= '{as_of.isoformat()}'"
+    query += " ORDER BY symbol, timestamp_utc"
+
+    try:
+        with duckdb.connect() as con:
+            df = con.execute(query).pl()
+    except duckdb.IOException:
+        # File/path doesn't exist.
+        return {}
+
+    if df.is_empty():
+        return {}
+
+    # Split the single result frame by symbol. partition_by preserves the
+    # per-symbol row order (already sorted by timestamp_utc within each symbol),
+    # and each partition carries identical columns/dtypes to read_ohlcv's output.
+    out: dict[str, pl.DataFrame] = {}
+    for part in df.partition_by("symbol", maintain_order=True):
+        sym = part.get_column("symbol")[0]
+        out[sym] = part
+
+    return out

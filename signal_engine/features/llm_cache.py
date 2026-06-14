@@ -24,6 +24,50 @@ def _cache_path() -> Path:
     return s.repo_root / s.llm.cache_path
 
 
+def utc_day(when: datetime.datetime | None = None) -> str:
+    """Return the UTC calendar day (``YYYY-MM-DD``) used to bucket daily spend.
+
+    Spend is capped per UTC day so the budget is stable regardless of the host's local
+    timezone. ``when`` defaults to the current UTC instant.
+    """
+    moment = when or datetime.datetime.now(datetime.UTC)
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=datetime.UTC)
+    return moment.astimezone(datetime.UTC).date().isoformat()
+
+
+def spend_today(day: str, cache_path: Path | None = None) -> float:
+    """Return the running estimated USD spend recorded for the given UTC ``day``.
+
+    Reads the sidecar ``llm_spend`` table (keyed by ``day VARCHAR``). Returns ``0.0`` when
+    the cache file or the table does not yet exist.
+    """
+    path = cache_path or _cache_path()
+    if not path.exists():
+        return 0.0
+    with duckdb.connect(str(path), read_only=True) as con:
+        try:
+            row = con.execute(
+                "SELECT COALESCE(SUM(usd), 0.0) FROM llm_spend WHERE day = ?",
+                [day],
+            ).fetchone()
+            return float(row[0]) if row else 0.0
+        except duckdb.CatalogException:
+            return 0.0
+
+
+def record_spend(usd: float, *, day: str, cache_path: Path | None = None) -> None:
+    """Append an estimated USD spend row for the given UTC ``day`` to the sidecar table.
+
+    The ``llm_spend`` table is created on demand; appending (rather than upserting) keeps the
+    writer lock-free and lets ``spend_today`` sum incremental charges across a run.
+    """
+    path = cache_path or _cache_path()
+    with duckdb.connect(str(path)) as con:
+        con.execute("CREATE TABLE IF NOT EXISTS llm_spend (day VARCHAR, usd DOUBLE)")
+        con.execute("INSERT INTO llm_spend VALUES (?, ?)", [day, float(usd)])
+
+
 def _read_cache(
     cache_path: Path, as_of: datetime.datetime, feature_name: str
 ) -> pl.DataFrame:

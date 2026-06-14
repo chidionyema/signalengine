@@ -13,12 +13,21 @@ from __future__ import annotations
 
 import datetime
 import json
+import logging
 import os
 from pathlib import Path
+from typing import Any
 
 import duckdb
 
 from signal_engine.config import get_settings
+from signal_engine.features.llm_cache import (
+    record_spend,
+    spend_today,
+    utc_day,
+)
+
+logger = logging.getLogger(__name__)
 
 # Cost per million tokens, by model. Conservative defaults; refined by reconciliation evidence.
 _TOKEN_COSTS_USD_PER_M = {
@@ -34,26 +43,13 @@ def _model_default() -> str:
 
 
 def _spend_today(cache_path: Path) -> float:
-    if not cache_path.exists():
-        return 0.0
-    with duckdb.connect(str(cache_path), read_only=True) as con:
-        try:
-            row = con.execute(
-                "SELECT COALESCE(SUM(usd), 0.0) FROM llm_spend WHERE day = ?",
-                [datetime.date.today()],
-            ).fetchone()
-            return float(row[0]) if row else 0.0
-        except duckdb.CatalogException:
-            return 0.0
+    """Running estimated spend for the current UTC day (delegates to the cache sidecar)."""
+    return spend_today(utc_day(), cache_path=cache_path)
 
 
 def _record_spend(cache_path: Path, usd: float) -> None:
-    with duckdb.connect(str(cache_path)) as con:
-        con.execute("CREATE TABLE IF NOT EXISTS llm_spend (day DATE, usd DOUBLE)")
-        con.execute(
-            "INSERT INTO llm_spend VALUES (?, ?)",
-            [datetime.date.today(), float(usd)],
-        )
+    """Append an estimated spend charge bucketed by the current UTC day."""
+    record_spend(usd, day=utc_day(), cache_path=cache_path)
 
 
 def _write_cache(
@@ -108,6 +104,165 @@ def _anthropic_call(prompt: str, model: str, api_key: str) -> tuple[float, float
     except (json.JSONDecodeError, TypeError, ValueError):
         value, confidence = 0.0, 0.0
     return value, confidence, int(response.usage.input_tokens), int(response.usage.output_tokens)
+
+
+def _cached_symbols(
+    cache_path: Path,
+    symbols: list[str],
+    as_of: datetime.datetime,
+    feature_name: str,
+) -> dict[str, tuple[float, float]]:
+    """Return ``{symbol: (value, confidence)}`` for symbols already present in the cache.
+
+    Trailing-only: only rows with ``as_of <= as_of`` are visible (point-in-time). When a
+    symbol has multiple cached rows, the most recent (by ``ts``) wins.
+    """
+    if not symbols or not cache_path.exists():
+        return {}
+    with duckdb.connect(str(cache_path), read_only=True) as con:
+        try:
+            rows = con.execute(
+                """
+                SELECT symbol, value, confidence
+                FROM llm_features
+                WHERE feature_name = ? AND as_of <= ? AND symbol IN (
+                    SELECT UNNEST(?)
+                )
+                QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) = 1
+                """,
+                [feature_name, as_of, symbols],
+            ).fetchall()
+        except duckdb.CatalogException:
+            return {}
+    return {str(r[0]): (float(r[1]), float(r[2])) for r in rows}
+
+
+def _anthropic_batch_call(
+    symbols: list[str], model: str, api_key: str
+) -> tuple[dict[str, tuple[float, float]], int, int]:
+    """Score many symbols in a single Anthropic call.
+
+    Returns ``({symbol: (sentiment, confidence)}, input_tokens, output_tokens)``. The model is
+    asked for a JSON object mapping each symbol to ``{"sentiment", "confidence"}``; symbols
+    missing from (or unparseable in) the response are simply omitted from the returned map.
+    """
+    import anthropic  # type: ignore[import-not-found]
+
+    prompt = (
+        "For each ticker below, estimate near-term news sentiment in [-1.0, 1.0] and your "
+        "confidence in [0.0, 1.0]. Respond with ONLY a JSON object mapping each ticker to "
+        '{"sentiment": float, "confidence": float}. Tickers: '
+        + ", ".join(symbols)
+    )
+    client = anthropic.Anthropic(api_key=api_key)
+    response = client.messages.create(
+        model=model,
+        max_tokens=min(2048, 32 + 24 * len(symbols)),
+        messages=[{"role": "user", "content": prompt}],
+    )
+    text = "".join(b.text for b in response.content if hasattr(b, "text"))
+    out: dict[str, tuple[float, float]] = {}
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            for sym in symbols:
+                entry = parsed.get(sym)
+                if isinstance(entry, dict):
+                    try:
+                        out[sym] = (
+                            float(entry.get("sentiment", 0.0)),
+                            float(entry.get("confidence", 0.0)),
+                        )
+                    except (TypeError, ValueError):
+                        continue
+    except (json.JSONDecodeError, TypeError, ValueError):
+        out = {}
+    return out, int(response.usage.input_tokens), int(response.usage.output_tokens)
+
+
+def compute_features_batch(
+    symbols: list[str],
+    *,
+    as_of: datetime.datetime,
+    timestamp_utc: datetime.datetime | None = None,
+    feature_name: str = "llm_sentiment",
+) -> dict[str, Any]:
+    """Compute an LLM feature for many symbols cheaply: cache-first, batched, spend-capped.
+
+    Pipeline:
+
+    1. Look up ALL ``symbols`` in the cache first; only cache MISSES proceed to the model.
+    2. Enforce ``settings.llm.spend_budget.daily_cap_usd`` against the running per-UTC-day
+       spend. If the *estimated* cost of the batch call would push spend over the cap, the
+       call is SKIPPED (a warning is logged) and misses fall back to empty — never overspend.
+    3. Batch all remaining misses into a SINGLE Anthropic call.
+    4. Write new results back to the cache (and record the estimated spend).
+
+    Disabled / no-op (returns cache hits only, never raises) when: ``settings.llm.cache`` is
+    false, ``settings.llm.model is None`` (the config gate), no ``ANTHROPIC_API_KEY`` is set,
+    or the ``anthropic`` SDK is not importable.
+
+    Returns ``{symbol: {"value": float, "confidence": float, "source": "cache"|"llm"}}`` for
+    every symbol that has a value; skipped misses are simply absent from the returned dict.
+    """
+    s = get_settings()
+    result: dict[str, Any] = {}
+    if not symbols:
+        return result
+
+    # Config gate: model is None => feature disabled. Also honour the cache flag.
+    if s.llm.model is None or not s.llm.cache:
+        return result
+
+    cache_path = s.repo_root / s.llm.cache_path
+    bar_ts = timestamp_utc or as_of
+
+    # 1. Cache-first: dedupe while preserving order, then split into hits/misses.
+    ordered = list(dict.fromkeys(symbols))
+    hits = _cached_symbols(cache_path, ordered, as_of, feature_name)
+    for sym, (value, confidence) in hits.items():
+        result[sym] = {"value": value, "confidence": confidence, "source": "cache"}
+    misses = [sym for sym in ordered if sym not in hits]
+    if not misses:
+        return result
+
+    api_key = os.environ.get("ANTHROPIC_API_KEY")
+    if not api_key:
+        return result
+
+    model = s.llm.model
+    costs = _TOKEN_COSTS_USD_PER_M.get(model, {"in": 3.0, "out": 15.0})
+
+    # 2. Spend cap: estimate the batch cost up front and refuse if it would breach the cap.
+    cap = s.llm.spend_budget.daily_cap_usd
+    spent = _spend_today(cache_path)
+    est_in = 64 + 8 * len(misses)
+    est_out = 32 + 24 * len(misses)
+    est_usd = (est_in / 1_000_000) * costs["in"] + (est_out / 1_000_000) * costs["out"]
+    if spent + est_usd > cap:
+        logger.warning(
+            "llm spend cap reached (spent=%.4f est=%.4f cap=%.4f); skipping %d symbols",
+            spent, est_usd, cap, len(misses),
+        )
+        return result
+
+    # 3. Batch the misses into one call.
+    try:
+        scored, n_in, n_out = _anthropic_batch_call(misses, model, api_key)
+    except Exception:  # noqa: BLE001 — provider/SDK absence must never crash the rail.
+        logger.warning("llm batch call failed; returning cache-only results", exc_info=True)
+        return result
+
+    usd = (n_in / 1_000_000) * costs["in"] + (n_out / 1_000_000) * costs["out"]
+    _record_spend(cache_path, usd)
+
+    # 4. Persist new results to the cache.
+    for sym, (value, confidence) in scored.items():
+        _write_cache(
+            cache_path, sym, bar_ts, feature_name, as_of, model, value, confidence,
+        )
+        result[sym] = {"value": value, "confidence": confidence, "source": "llm"}
+    return result
 
 
 def build_llm_feature(

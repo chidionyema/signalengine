@@ -20,6 +20,8 @@ class UniverseConfig(BaseModel):
     start_with: str
     instruments: list[str]
     equities: list[str] = []  # NEW (M6): US-equities symbols consumed by the equities ingest path.
+    forex: list[str] = []  # NEW (scale): FX pairs, fitted in their own pooled scope.
+    commodities: list[str] = []  # NEW (scale): commodity symbols, fitted in their own pooled scope.
     bar: str
 
 
@@ -66,6 +68,8 @@ class CapsConfig(BaseModel):
     leverage: float
     per_instrument: float
     portfolio_dd_killswitch: float
+    max_positions: int = 5  # NEW (Tier3): max concurrent open instruments; 0 disables.
+    stop_loss_pct: float = 0.0  # NEW (Tier3): per-position stop-loss fraction; 0.0 disables.
 
 
 class RiskConfig(BaseModel):

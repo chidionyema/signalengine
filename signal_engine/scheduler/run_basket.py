@@ -48,6 +48,8 @@ def _universe() -> list[tuple[str, str]]:
     s = get_settings()
     out: list[tuple[str, str]] = [(x, s.universe.start_with) for x in s.universe.instruments]
     out.extend((x, "us_equities") for x in s.universe.equities)
+    out.extend((x, "forex") for x in s.universe.forex)
+    out.extend((x, "commodities") for x in s.universe.commodities)
     return out
 
 

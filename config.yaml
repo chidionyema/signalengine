@@ -4,8 +4,10 @@
 
 universe:
   start_with: crypto              # one asset class first: free data, 24/7, real testnet
-  instruments: ["BTC/USDT"]
+  instruments: ["BTC/USDT", "ETH/USDT", "SOL/USDT"]
   equities: []                    # M6: US-equities symbols (e.g. ["AAPL","MSFT"]) — empty keeps crypto path unchanged
+  forex: []                       # scale: FX pairs (e.g. ["EURUSD=X","GBPUSD=X"]) — fitted in their own pooled scope
+  commodities: []                 # scale: commodity symbols (e.g. ["GC=F","CL=F"]) — fitted in their own pooled scope
   bar: 1d
 
 data:
@@ -47,6 +49,8 @@ risk:
     leverage: 2
     per_instrument: 0.1
     portfolio_dd_killswitch: 0.15
+    max_positions: 5                # Tier3: max concurrent open instruments
+    stop_loss_pct: 0.10             # Tier3: per-position stop-loss fraction (0 disables)
   combine: correlation_aware      # used from M4
 
 llm:                              # numeric core stays deterministic; LLM only in ingestion/research
