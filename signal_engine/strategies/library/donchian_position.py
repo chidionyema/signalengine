@@ -43,7 +43,11 @@ class DonchianPosition(Strategy):
         window = params.get("window", self.meta.params["window"])
         high_col = f"donchian_high_{window}d"
         low_col = f"donchian_low_{window}d"
-        if features.is_empty() or high_col not in features.columns or low_col not in features.columns:
+        if (
+            features.is_empty()
+            or high_col not in features.columns
+            or low_col not in features.columns
+        ):
             return {}
         latest = features.sort("timestamp_utc").group_by("symbol").last()
         targets: dict[str, float] = {}

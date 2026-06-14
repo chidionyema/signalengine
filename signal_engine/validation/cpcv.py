@@ -1,4 +1,11 @@
+from typing import Any
+
 import numpy as np
+import polars as pl
+
+from signal_engine.costs.cost_model import CostModel
+from signal_engine.strategies.base import Strategy
+from signal_engine.validation.walkforward import prepare_returns, simulate_segment
 
 
 def generate_cpcv_splits(n_samples: int, n_splits: int, purge_bars: int, embargo_bars: int):
@@ -31,3 +38,38 @@ def generate_cpcv_splits(n_samples: int, n_splits: int, purge_bars: int, embargo
         train_indices = np.concatenate([train_left, train_right])
 
         yield train_indices, test_indices
+
+
+def cpcv_oos_returns(
+    strategy: Strategy,
+    data: pl.DataFrame,
+    cost_model: CostModel,
+    params: dict[str, Any],
+    n_splits: int,
+    purge_bars: int,
+    embargo_bars: int,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Run the strategy through purged & embargoed CV folds and stitch the OOS results.
+
+    This is the F6.3 integration: where walk-forward gives one contiguous roll-forward path,
+    CPCV evaluates the strategy on every test fold with the surrounding train samples purged
+    and embargoed, so no information leaks across a split. The stitched test-fold returns feed
+    the Deflated Sharpe in the promotion gate. Returns (strategy_returns, costs, market_returns).
+    """
+    df = prepare_returns(data)
+    n = len(df)
+
+    all_rets: list[float] = []
+    all_costs: list[float] = []
+    all_market: list[float] = []
+
+    for _train_idx, test_idx in generate_cpcv_splits(n, n_splits, purge_bars, embargo_bars):
+        if len(test_idx) == 0:
+            continue
+        start, end = int(test_idx[0]), int(test_idx[-1]) + 1
+        rets, costs, mkt = simulate_segment(df, strategy, cost_model, params, start, end)
+        all_rets.extend(rets)
+        all_costs.extend(costs)
+        all_market.extend(mkt)
+
+    return np.array(all_rets), np.array(all_costs), np.array(all_market)

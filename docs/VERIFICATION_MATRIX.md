@@ -58,9 +58,10 @@ run end-to-end against **real Binance BTC/USDT daily data** (1259 closed bars). 
 
 **Honest M1 caveats** (proven primitives whose *integration* or *statistical adequacy* lands later — not hidden):
 
-- **C1 — CPCV not yet wired.** `validation/cpcv.py` (purge+embargo splits) is implemented and
-  unit-proven by `T-PURGE`, but the live validation path uses `walk_forward`, not CPCV. CPCV
-  integration into the promotion gate is **M2** (F6.3 row annotated).
+- **C1 — RESOLVED in M2.** CPCV is now wired into the validation path: `cpcv_oos_returns`
+  (`validation/cpcv.py`) runs the strategy through purged/embargoed folds and the stitched OOS
+  series feeds the promotion gate (`run_m1.py`). Proven by `T-CPCV-INTEGRATION`; the gate itself
+  by `T-GATE`.
 - **C2 — Cost gap is 0 by construction in the internal sim.** The paper venue fills using the
   same `CostModel` and bar, so realised == modelled and the gap is a *genuine* 0.0 — it is NOT a
   faked or injected number. The divergence-detection logic (realised ≠ modelled) is proven
@@ -73,6 +74,113 @@ run end-to-end against **real Binance BTC/USDT daily data** (1259 closed bars). 
 - **C4 — Determinism is of the numeric core, not of live ingestion.** Ingestion pulls live market
   data (intentionally non-deterministic); `run_e2e` drops the in-progress (unclosed) bar so a same-
   day re-run is byte-identical, and `T-DET` proves the core is reproducible on fixed inputs.
+
+---
+
+## M2 acceptance — VERIFIED (validation depth, 2026-06-14)
+
+Gate green: `ruff` clean · `mypy` clean (38 files) · **39 tests pass** (32 M1 + 7 M2). M2 adds
+the statistical depth that turns "an OOS number" into "an OOS number you can trust": purged CV,
+a data-snooping defence, robustness checks, a cost-margin gate, and a single promotion gate that
+combines them. Run end-to-end on the real Binance BTC/USDT series, the gate's honest verdict:
+
+| Criterion | Value | Reading |
+|-----------|-------|---------|
+| OOS Deflated Sharpe | 0.6079 | < 0.95 → **fails `dsr_significant`** |
+| CPCV net Sharpe | 0.3498 | purged/embargoed OOS estimate (positive, but DSR still insignificant) |
+| SPA p-value | 0.1710 | > 0.05 → no edge survives the data-snooping correction |
+| Parameter plateau | False (width 1) | the [30,60,90] lookback sweep is a spike, not a plateau → **fails `plateau`** |
+| Regime survival | True | positive across bull/bear/high-vol/low-vol |
+| Cost-margin clears | True | gross edge clears 1.5× stressed costs |
+| **PROMOTED** | **False** | failed `dsr_significant`, `plateau` — **not advanced, recorded honestly** |
+
+This is the spec's core principle in action: a real "no edge" verdict, gated and named, never
+tuned away. Determinism is preserved (identical result hash across re-runs).
+
+**M2 proof index:**
+
+| Proof ID | Concrete test |
+|----------|---------------|
+| T-MARGIN | `tests/test_m2_validation.py::test_cost_margin_gate` (F5.5) |
+| T-CPCV-INTEGRATION | `tests/test_m2_validation.py::test_cpcv_integration` (F6.3) |
+| T-SPA | `tests/test_m2_validation.py::test_reality_check_spa` (F6.6) |
+| T-PLATEAU / T-REGIME | `tests/test_m2_validation.py::{test_parameter_plateau,test_regime_survival}` (F6.7) |
+| T-BOOTSTRAP | `tests/test_m2_validation.py::test_bootstrap_distribution` (F6.8) |
+| T-GATE | `tests/test_m2_validation.py::test_promotion_gate` (F6.9) |
+
+**M2 honest caveats:**
+
+- **C5 — SPA/RC p-values are not per-sample ordered.** Hansen's SPA is *asymptotically* more
+  powerful than White's RC, but studentization makes the two statistics non-comparable on any
+  single finite sample (so `spa_pvalue <= rc_pvalue` is NOT asserted). The power advantage is
+  real on average; `T-SPA` proves the property that matters — both correctly refuse to reject on
+  snooped noise, and both detect a genuine buried edge.
+- **C6 — Regime classification is single-axis per period.** bull/bear and high/low-vol are
+  derived from trailing market trend and vol with a fixed window; richer regime models (HMM,
+  structural breaks) are out of scope until there is multi-asset data (M4+).
+- **C7 — The plateau check is over the live param grid.** With only a 3-point lookback sweep it
+  is a coarse plateau test; a denser grid (and 2-D plateaus across lookback×holding) lands when
+  the strategy library grows (M3).
+
+---
+
+## M3–M5 acceptance — PARTIAL (cores verified, 2026-06-14)
+
+Gate green: `ruff` clean · `mypy` clean (48 files) · **60 tests pass** (39 M1+M2, +10 M3, +5 M4,
++6 M5). These milestones are landed as verified *cores*, not yet end-to-end through the live
+orchestrator. What is DONE-and-proven vs what remains is stated honestly below (no green-washing).
+
+**M3 — strategy library (DONE: registry, feature library, technical family).**
+- Plug-in **registry** (`strategies/registry.py`): strategies self-register by family; the harness
+  discovers them — no orchestrator edit per strategy (the gap M1 left). Duplicate/unknown-family
+  registration fails loud (names key the trial log).
+- **Library** grown from 1 → **5** strategies, all in the `technical` family, each with a real
+  economic thesis (Part 4 anti-curve-fit rule enforced ≥80 chars): `ts_momentum`, `mean_reversion`,
+  `donchian_breakout`, `ma_trend`, `rsi_reversal`. Verified to emit *differentiated* real signals
+  on the live BTC/USDT series (not vacuous zeros — an M1-class bug class).
+- **Feature library** extended with no-lookahead primitives: z-score, Donchian channel, RSI,
+  MA-crossover, vol-ratio — each proven point-in-time safe (`T-LIB-LOOK`).
+
+**M4 — correlation-aware combine (DONE: the combine + de-dup).** `portfolio/risk.py`
+`correlation_combine`: risk-parity baseline → correlation de-dup → vol-target → leverage cap.
+Proven: two "secretly the same" strategies share one bet's worth of weight (`T-DEDUP`), duplicates
+are flagged (`T-DUP-FLAG`), the book is sized to target vol (`T-VOLTARGET`), gross is hard-capped
+(`T-LEV-CAP`).
+
+**M5 — lifecycle state machine (DONE: the gated transitions).** `learning/lifecycle.py`
+`evaluate_transition`: candidate→backtest_validated→paper_forward→live_signal→retired, every
+forward move evidence-gated, illegal moves fail closed. Promotion to live requires paper-forward
+*tracking* over a *minimum* run; cliffs and decay retire. Built on the M2 promotion gate.
+
+**M3–M5 proof index:**
+
+| Proof ID | Concrete test |
+|----------|---------------|
+| T-REGISTRY | `tests/test_m3_library.py::{test_registry_discovers_library,test_registry_rejects_duplicate_name,test_registry_rejects_unknown_family}` |
+| T-THESIS | `tests/test_m3_library.py::test_every_strategy_has_real_thesis` |
+| T-LIB-LOOK | `tests/test_m3_library.py::test_feature_no_lookahead` (5 primitives) |
+| T-LIB-RANGE | `tests/test_m3_library.py::test_all_strategies_emit_valid_weights` |
+| T-DEDUP / T-DUP-FLAG | `tests/test_m4_portfolio.py::{test_duplicate_strategies_share_one_bet,test_detect_duplicates_flags_only_the_pair}` |
+| T-VOLTARGET / T-LEV-CAP | `tests/test_m4_portfolio.py::{test_single_strategy_hits_vol_target,test_leverage_cap_is_hard}` |
+| T-LC-PROMOTE / T-LC-PAPER / T-LC-CLIFF / T-LC-DECAY / T-LC-ILLEGAL | `tests/test_m5_lifecycle.py` (6 tests) |
+
+**M3–M5 honest caveats (NOT hidden):**
+
+- **C8 — Library is technical-family only.** `fundamental` and `event` families are registered as
+  valid families but have **zero strategies** because they need the SEC EDGAR / FRED / news
+  adapters (ingestion) that do not exist yet. The "~50 strategies" target is not met; 5 real,
+  thesis-backed strategies are. A strategy is deliberately never registered before it has data.
+- **C9 — Combine/lifecycle are unit-proven, not wired into `run_m1`.** `correlation_combine` and
+  `evaluate_transition` pass on synthetic and constructed evidence; they are **not yet called by
+  the orchestrator**, which still runs one strategy on one symbol. Basket orchestration (looping
+  the library over a multi-symbol universe and feeding per-strategy OOS returns into the combine)
+  is the next integration step — the M3-C9 analogue of M1's C1.
+- **C10 — No LLM feature path yet.** M3's LLM news→features + hypothesis-gen (cached, determinism
+  boundary) is not built; only the deterministic technical core. The boundary remains intact
+  precisely because nothing crosses it yet.
+- **C11 — M6 (more assets) and M7 (live execution path) untouched.** M7 is the money rail
+  (pre-trade gate, OMS, kill-switch, capital ramp) and is intentionally left for a dedicated,
+  reviewed build — not rushed in alongside library work.
 
 ---
 
@@ -122,20 +230,20 @@ run end-to-end against **real Binance BTC/USDT daily data** (1259 closed bars). 
 | F5.2 | Components: commission/fees, spread, slippage (size+vol scaled), market impact, financing/borrow, FX | `T-COST-COMPONENTS`: `CostBreakdown` exposes each component; slippage scales with size and volatility (monotonicity assertions) | DONE (`T-COST-COMPONENTS`) / M6 (FX) |
 | F5.3 | Every P&L net of cost; gross never shown alone | `T-NETCOST`: signal/track-record fields are net-of-cost; no public API returns gross-only | DONE (`T-NETCOST`) |
 | F5.4 | Pessimistic defaults; calibrated DOWN only by reconciliation, never UP by hope | `T-CALIB-MONOTONE`: calibration feedback can only lower modelled cost vs the realised gap, never raise it speculatively | DONE (`T-CALIB-MONOTONE`) / M5 (loop) |
-| F5.5 | A strategy must clear costs with margin; marginal-after-cost edges = no edge | `T-MARGIN`: a strategy whose net edge is within the cost-margin band is gated as "no edge" | M2 |
+| F5.5 | A strategy must clear costs with margin; marginal-after-cost edges = no edge | `T-MARGIN`: a strategy whose net edge is within the cost-margin band is gated as "no edge" | DONE (`T-MARGIN`) |
 
 ## Part 6 — Validation harness (the spine)
 | ID | Requirement | Proof | Milestone |
 |----|-------------|-------|-----------|
 | F6.1 | Locked holdout — carved off, read once at the very end, never tuned on | `T-HOLDOUT`: the harness refuses to read the holdout slice unless `--final-eval` is set | DONE (`T-HOLDOUT`) |
 | F6.2 | Walk-forward; reported perf = stitched OOS test segments | `T-OOS-ONLY` (F0.1) + `T-WF`: train/test windows roll forward with no overlap | DONE (`T-OOS-ONLY`, `T-WF`) |
-| F6.3 | Purged & embargoed CV (CPCV) | `T-PURGE`: no train sample overlaps a test fold's horizon; embargo gap enforced | PRIMITIVE DONE (`T-PURGE`); integration into the validation/promotion path is M2 (see caveat C1) |
+| F6.3 | Purged & embargoed CV (CPCV) | `T-PURGE`: no train sample overlaps a test fold's horizon; embargo gap enforced; `T-CPCV-INTEGRATION`: `cpcv_oos_returns` runs the strategy through purged/embargoed folds and stitches the OOS series the promotion gate consumes | DONE (`T-PURGE`, `T-CPCV-INTEGRATION`) — C1 resolved |
 | F6.4 | Trial log of every config evaluated; score with Deflated Sharpe | `T-TRIALLOG`: every swept config is a row in `trials`; `T-DSR`: DSR uses that count and matches a hand-computed value | DONE (`T-TRIALLOG`, `T-DSR`) |
 | F6.5 | Minimum track-record length | `T-MINTRL`: hand-computed min-TRL for a target Sharpe matches the implementation | DONE (`T-MINTRL`) |
-| F6.6 | Reality-check / SPA test for data-snooping | `T-SPA`: White's reality-check / Hansen SPA p-value matches a reference on a known dataset | M2 |
-| F6.7 | Robustness: parameter plateau, sub-periods, regimes (bull/bear/high-vol/low-vol) | `T-PLATEAU` (edge sits on a broad plateau, not a peak) + `T-REGIME` (per-regime survival computed) | M2 |
-| F6.8 | Bootstrap / Monte-Carlo the trade sequence → distribution of returns & drawdowns | `T-BOOTSTRAP`: resampled trade sequences yield a return/DD distribution, not a single path | M2 |
-| F6.9 | Promotion gate: positive net WF + significant DSR + robust plateau + survives regimes; fail any → no advance | `T-GATE`: a strategy failing any single criterion is not promoted (one parametrized test per criterion) | M2 |
+| F6.6 | Reality-check / SPA test for data-snooping | `T-SPA`: White's reality-check / Hansen SPA — the ex-post best of 50 noise models passes a naive t-test but the snooping-corrected p-values do not reject; a genuine buried edge is detected; bootstrap is seeded/reproducible | DONE (`T-SPA`) |
+| F6.7 | Robustness: parameter plateau, sub-periods, regimes (bull/bear/high-vol/low-vol) | `T-PLATEAU` (broad plateau passes, knife-edge peak fails) + `T-REGIME` (per-regime net return computed; collapse in any regime fails survival) | DONE (`T-PLATEAU`, `T-REGIME`) |
+| F6.8 | Bootstrap / Monte-Carlo the trade sequence → distribution of returns & drawdowns | `T-BOOTSTRAP`: stationary-bootstrap resamples yield an ordered, reproducible return/Sharpe/DD distribution, not a single path | DONE (`T-BOOTSTRAP`) |
+| F6.9 | Promotion gate: positive net WF + significant DSR + robust plateau + survives regimes; fail any → no advance | `T-GATE`: a strategy failing any single criterion (wf/cpcv positivity, DSR, cost-margin, plateau, regime) is not promoted, and the offending criterion is named | DONE (`T-GATE`) |
 
 ## Part 7 — Agents & LLM usage
 | ID | Requirement | Proof | Milestone |

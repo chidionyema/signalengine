@@ -18,9 +18,12 @@ from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.reconciliation.recon import run_full_reconciliation
 from signal_engine.signals.output import Signal, TrackRecord
 from signal_engine.strategies.ts_momentum import TimeSeriesMomentum
-from signal_engine.validation.deflated_sharpe import deflated_sharpe_ratio
+from signal_engine.validation.cpcv import cpcv_oos_returns
+from signal_engine.validation.deflated_sharpe import deflated_sharpe_ratio, reality_check_spa
 from signal_engine.validation.holdout import lock_holdout
 from signal_engine.validation.metrics import ANN_FACTOR, compute_metrics
+from signal_engine.validation.promotion import evaluate_promotion
+from signal_engine.validation.robustness import parameter_plateau, regime_survival
 from signal_engine.validation.trial_log import log_trial
 from signal_engine.validation.walkforward import walk_forward
 
@@ -94,6 +97,8 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
     best_result = None
     best_sharpe = -float("inf")
     trial_sharpes = []
+    plateau_scores: dict[int, float] = {}  # lookback -> OOS sharpe (F6.7 plateau)
+    trial_oos_returns: list[list[float]] = []  # per-trial OOS series (F6.6 SPA)
 
     trials = 0
     # Sweep lookback
@@ -116,6 +121,8 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
         trials += 1
         sharpe = wf_res.oos_metrics.get("sharpe", 0.0)
         trial_sharpes.append(sharpe)
+        plateau_scores[lb] = sharpe
+        trial_oos_returns.append(wf_res.oos_returns)
 
         sr_perobs = sharpe / ANN_FACTOR
         trial_sharpes_perobs = [s / ANN_FACTOR for s in trial_sharpes]
@@ -178,6 +185,71 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
     metrics_sink.record(run_id, now, "oos_sharpe_raw", best_sharpe)
     metrics_sink.record(run_id, now, "oos_sharpe_deflated", final_dsr)
     metrics_sink.record(run_id, now, "trial_count", float(trials))
+
+    # --- M2: validation depth (CPCV, robustness, reality-check, promotion gate) ---
+    # F6.3: CPCV — purged & embargoed OOS estimate that feeds the gate. Where walk-forward
+    # gives one roll-forward path, CPCV evaluates the best params across folds with the
+    # surrounding samples purged/embargoed, so the DSR sees a leakage-controlled series.
+    cpcv_rets, cpcv_costs, _cpcv_mkt = cpcv_oos_returns(
+        strategy=strategy,
+        data=df_features,
+        cost_model=cost_model,
+        params=best_result.params,
+        n_splits=5,
+        purge_bars=settings.validation.embargo_bars,
+        embargo_bars=settings.validation.embargo_bars,
+    )
+    cpcv_metrics = compute_metrics(cpcv_rets, cpcv_costs)
+    cpcv_net_sharpe = cpcv_metrics.get("sharpe", 0.0)
+
+    # F6.7: parameter plateau over the lookback sweep + regime survival of the best config.
+    plateau = parameter_plateau(plateau_scores)
+    regime = regime_survival(
+        np.array(best_result.oos_returns),
+        np.array(best_result.oos_market_returns),
+        regimes=settings.validation.regimes,
+    )
+
+    # F6.6: reality-check / SPA across the swept configs — the data-snooping defence.
+    spa = None
+    min_len = min((len(r) for r in trial_oos_returns), default=0)
+    if min_len > 1 and len(trial_oos_returns) > 1:
+        perf_matrix = np.column_stack([np.array(r[:min_len]) for r in trial_oos_returns])
+        spa = reality_check_spa(perf_matrix, benchmark=0.0)
+
+    # F5.5: cost-margin gate — gross edge must clear (stressed) costs to count as an edge.
+    gross_return = float(np.sum(best_result.oos_returns))
+    total_cost = float(np.sum(best_result.oos_costs))
+    cost_margin_ok = cost_model.clears_cost_margin(gross_return, total_cost)
+
+    # WF net sharpe (already net-of-cost inside compute_metrics).
+    wf_net_sharpe = best_result.oos_metrics.get("sharpe", 0.0)
+
+    # F6.9: promotion gate — advance to backtest-validated only if EVERY criterion passes.
+    decision = evaluate_promotion(
+        wf_net_sharpe=wf_net_sharpe,
+        cpcv_net_sharpe=cpcv_net_sharpe,
+        dsr=final_dsr,
+        cost_margin_ok=cost_margin_ok,
+        plateau_ok=plateau.is_plateau,
+        regime_ok=regime.survives,
+    )
+
+    metrics_sink.record(run_id, now, "cpcv_sharpe", cpcv_net_sharpe)
+    metrics_sink.record(run_id, now, "promoted", 1.0 if decision.promoted else 0.0)
+    if spa is not None:
+        metrics_sink.record(run_id, now, "spa_pvalue", spa.spa_pvalue)
+
+    logger.info(
+        "Promotion gate evaluated",
+        promoted=decision.promoted,
+        failed=decision.failed_criteria,
+        cpcv_sharpe=cpcv_net_sharpe,
+        plateau=plateau.is_plateau,
+        regime_survives=regime.survives,
+        cost_margin_ok=cost_margin_ok,
+        spa_pvalue=(spa.spa_pvalue if spa else None),
+    )
 
     # "No Edge" check
     if final_dsr < 0.95:
@@ -333,7 +405,15 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
     if final_eval:
         print("\n--- FINAL REPORT ---")
         print(f"OOS Deflated Sharpe: {final_dsr:.4f}")
+        print(f"CPCV Net Sharpe:     {cpcv_net_sharpe:.4f}")
         print(f"Trial Count:         {trials}")
+        print(f"SPA p-value:         {spa.spa_pvalue:.4f}" if spa else "SPA p-value:         n/a")
+        print(f"Param Plateau:       {plateau.is_plateau} (width {plateau.plateau_width})")
+        print(f"Regime Survives:     {regime.survives}")
+        print(f"Cost-Margin Clears:  {cost_margin_ok}")
+        print(f"PROMOTED:            {decision.promoted}")
+        if not decision.promoted:
+            print(f"  Failed criteria:   {', '.join(decision.failed_criteria)}")
         print(f"Ledger Recon:        {'PASS' if recon_report.ledger_match else 'FAIL'}")
         print(f"Cost Gap:            {recon_report.slippage_realised_vs_modelled:.4f}")
         print(f"Tracking Ratio:      {recon_report.tracking_ratio:.4f}")

@@ -1,0 +1,56 @@
+Aider kick-off — finish the build (M6 · C9 · C10 · M7)
+======================================================
+Run Aider from the repo root (/Users/chidionyema/Documents/code/signalengine).
+Paste everything below the line into Aider. The /add lines load the existing
+interfaces Aider must USE (not rebuild); the prose is the instruction.
+
+------------------------------------------------------------------------------
+/add docs/HANDOVER_AIDER_REMAINING.md
+/add signal_engine/data/store.py
+/add signal_engine/data/ingest/ccxt_crypto.py
+/add signal_engine/strategies/registry.py
+/add signal_engine/portfolio/risk.py
+/add signal_engine/costs/cost_model.py
+/add signal_engine/execution/venue.py
+/add signal_engine/execution/paper.py
+/add signal_engine/execution/brokers/binance_testnet.py
+/add signal_engine/reconciliation/recon.py
+/add signal_engine/learning/lifecycle.py
+/add signal_engine/signals/output.py
+/add signal_engine/scheduler/run_m1.py
+/add signal_engine/config.py
+/add tests/test_data_layer.py
+/add tests/test_import_boundary.py
+
+Read docs/HANDOVER_AIDER_REMAINING.md and execute it exactly, building the four
+milestones STRICTLY in the order in §8: M6 (data adapters) -> C9 (basket
+orchestration) -> C10 (LLM feature cache) -> M7 (live money rail).
+
+USE the existing interfaces listed in §1 — do not recreate the store, registry,
+cost model, execution venue, reconciliation, or config; you extend and wire them.
+
+After EACH milestone, run that milestone's acceptance gate (the bash + tests at
+the end of its section) and only start the next milestone when it is green.
+
+Obey every binding ground rule in §2:
+ - Determinism boundary (T-BND): LLM/network clients ONLY in signal_engine/agents/,
+   never in features/strategies/costs/validation/portfolio/signals.
+ - No lookahead: every feature takes an explicit as_of and filters to it.
+ - Net-of-cost only, single CostModel.
+ - In any __init__.py, import the FILENAME, not the registered meta.name.
+ - Credentials are environment variables ONLY — never hardcode a key/secret in
+   code, config YAML, or a test.
+ - The live money path ships OFF by default (ExecutionConfig.mode="internal_sim")
+   and must be explicitly armed by config flag AND env keys; missing either ⇒
+   refuse to start, never silently fall back.
+ - Never `git add -A`; stage explicitly. All commands via `uv run`.
+
+For M7 specifically, the acceptance gate IS the safety spec (§6): default paper,
+no secrets in repo, pre-trade gate rejects over-cap orders, kill-switch trips on
+drawdown, reconciliation mismatch HALTS (not just logs), and the capital ramp
+cannot skip stages or auto-arm a real-money stage.
+
+Run the §7 master verify at the very end.
+
+If any rule forces something to be unbuildable within the rules, STOP and report
+rather than guessing or working around a rule.

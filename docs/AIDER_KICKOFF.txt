@@ -1,0 +1,46 @@
+Aider kick-off — expand the technical strategy library
+=======================================================
+Run Aider from the repo root (/Users/chidionyema/Documents/code/signalengine).
+Paste everything below the line into Aider. The /add lines load the files Aider
+must read/edit; the prose is the instruction.
+
+------------------------------------------------------------------------------
+/add docs/HANDOVER_AIDER_STRATEGIES.md
+/add signal_engine/strategies/library/mean_reversion.py
+/add signal_engine/strategies/registry.py
+/add signal_engine/strategies/base.py
+/add signal_engine/features/numeric.py
+/add tests/test_m3_library.py
+
+Read docs/HANDOVER_AIDER_STRATEGIES.md and execute it exactly. Add the §5
+strategies (Group A first, then Group B) to signal_engine/strategies/library/,
+one module each, following the §6 template (mean_reversion.py is the shape).
+For each new module, add its import line to
+signal_engine/strategies/library/__init__.py so registration fires.
+
+Obey all §8 guardrails — especially the determinism boundary (no LLM/network
+imports in features/strategies/etc.) and the §4 no-lookahead rule (trailing ops
+only). After each strategy, run the §7 gate:
+    uv run ruff check signal_engine/ tests/
+    uv run mypy signal_engine/
+    uv run pytest -q
+Only continue when green. Then run the §7 real-data sanity snippet and confirm
+the new strategy actually fires (not all zeros).
+
+For any new feature primitive (Group B: calculate_macd, calculate_atr), add its
+output column as a row to the @pytest.mark.parametrize block in
+tests/test_m3_library.py::test_feature_no_lookahead, per §4. A new primitive
+without that test row is incomplete.
+
+Note: atr_channel is two-parameter (window AND m) — follow the boxed guidance
+under the §5 Group B table for its params/param_ranges and target_position.
+
+Do not edit the harness or fenced files (§8.4): validation/, costs/, execution/,
+reconciliation/, scheduler/run_m1.py, signals/, portfolio/risk.py,
+learning/lifecycle.py, strategies/base.py, strategies/registry.py. You only ADD
+strategy modules, ADD feature primitives + their test rows, and ADD import lines.
+
+Stage files explicitly — never `git add -A` (§8.5). All commands via `uv run`.
+
+If anything in the contract is ambiguous or a strategy can't be built correctly
+within the rules, STOP and report rather than guessing or working around a rule.

@@ -54,7 +54,11 @@ class VolBreakout(Strategy):
         threshold = params.get("threshold", self.meta.params["threshold"])
         vol_col = f"vol_ratio_{sw}_{lw}"
         mom_col = f"momentum_{lb}d"
-        if features.is_empty() or vol_col not in features.columns or mom_col not in features.columns:
+        if (
+            features.is_empty()
+            or vol_col not in features.columns
+            or mom_col not in features.columns
+        ):
             return {}
         latest = features.sort("timestamp_utc").group_by("symbol").last()
         targets: dict[str, float] = {}

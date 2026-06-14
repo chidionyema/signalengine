@@ -136,6 +136,7 @@ def test_repo_layout_matches_spec():
         "signal_engine/validation/walkforward.py",
         "signal_engine/validation/cpcv.py",
         "signal_engine/validation/deflated_sharpe.py",
+        "signal_engine/validation/robustness.py",
         "signal_engine/validation/trial_log.py",
         "signal_engine/execution/venue.py",
         "signal_engine/execution/paper.py",

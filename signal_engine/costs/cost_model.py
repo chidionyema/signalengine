@@ -72,6 +72,19 @@ class CostModel:
             financing=financing,
         )
 
+    def clears_cost_margin(
+        self, gross_return: float, total_cost: float, margin: float = 1.5
+    ) -> bool:
+        """F5.5: a strategy must clear costs *with margin* to advance.
+
+        A marginal-after-cost edge is treated as no edge. We stress costs by `margin`x and
+        require the edge to survive: gross_return - margin * total_cost > 0. `gross_return`
+        and `total_cost` are in the same units (e.g. cumulative fraction of capital over the
+        OOS period). An edge that only barely beats its own modelled costs fails here, which
+        is the honest call — real costs are rarely kinder than the model.
+        """
+        return (gross_return - margin * abs(total_cost)) > 0.0
+
     def calibrate_from_gap(self, realised_cost: float, modelled_cost: float) -> None:
         """
         Calibrate the model downwards based on evidence.

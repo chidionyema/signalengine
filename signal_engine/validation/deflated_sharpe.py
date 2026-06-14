@@ -1,5 +1,11 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+
 import numpy as np
 import scipy.stats as stats
+
+from signal_engine.validation.robustness import _stationary_bootstrap_indices
 
 
 def deflated_sharpe_ratio(
@@ -60,3 +66,97 @@ def min_track_record_length(
         return float("inf")
 
     return 1.0 + (z_alpha**2) * (numerator / denominator)
+
+
+@dataclass(frozen=True)
+class SPAResult:
+    rc_pvalue: float  # White's Reality Check p-value (conservative)
+    spa_pvalue: float  # Hansen's SPA_c p-value (consistent; >= power than RC)
+    best_model: int  # index of the model with the largest studentized statistic
+    best_statistic: float  # the observed SPA test statistic
+    n_models: int
+    n_obs: int
+
+
+def reality_check_spa(
+    performance: np.ndarray,
+    benchmark: np.ndarray | float = 0.0,
+    n_boot: int = 1000,
+    avg_block: float | None = None,
+    seed: int = 0,
+) -> SPAResult:
+    """White's Reality Check (2000) and Hansen's SPA (2005) for data-snooping.
+
+    The defence against "many strategies x params = a lucky winner": given the performance
+    of *every* model that was tried, test the null that the best of them does not truly beat
+    the benchmark once the size of the search is accounted for. A naive per-model t-test on
+    the ex-post best model rejects far too often; these tests do not.
+
+    `performance` is shape (n_obs, n_models) of per-period returns (or any performance
+    measure). `benchmark` is the per-period benchmark return (scalar or length-n_obs array;
+    default 0.0 = "does the model make money net"). Both p-values are bootstrap estimates and
+    are reproducible for a fixed `seed`.
+
+    Mechanism: White's RC recenters every model by its own mean, so hopeless models inflate
+    the null distribution → conservative. Hansen's SPA_c drops models whose studentized mean
+    falls below -sqrt(2 log log n) from the recentering, so the critical value is not bloated
+    by models that never had a chance → uniformly more powerful (spa_pvalue <= rc_pvalue).
+    """
+    perf = np.asarray(performance, dtype=float)
+    if perf.ndim == 1:
+        perf = perf.reshape(-1, 1)
+    n, ell = perf.shape
+
+    bench = np.asarray(benchmark, dtype=float)
+    if bench.ndim == 0:
+        d = perf - float(bench)
+    else:
+        d = perf - bench.reshape(-1, 1)
+
+    if n < 2 or ell == 0:
+        return SPAResult(1.0, 1.0, 0, 0.0, ell, n)
+
+    if avg_block is None:
+        avg_block = max(1.0, float(n) ** (1.0 / 3.0))
+
+    sqrt_n = np.sqrt(n)
+    fbar = d.mean(axis=0)  # observed mean differential per model
+
+    rng = np.random.default_rng(seed)
+
+    # One bootstrap pass over the SAME resamples for RC, omega and SPA.
+    boot_means = np.empty((n_boot, ell))
+    for b in range(n_boot):
+        idx = _stationary_bootstrap_indices(n, avg_block, rng)
+        boot_means[b] = d[idx].mean(axis=0)
+
+    # omega_k = std of sqrt(n)*fbar_k, estimated from the bootstrap spread of the mean.
+    omega = sqrt_n * boot_means.std(axis=0)
+    omega = np.maximum(omega, 1e-12)
+
+    # --- White's Reality Check (not studentized) ---
+    t_rc_obs = float(np.max(sqrt_n * fbar))
+    v_rc = np.max(sqrt_n * (boot_means - fbar), axis=1)
+    rc_pvalue = float(np.mean(v_rc > t_rc_obs))
+
+    # --- Hansen's SPA_c (studentized + consistent recentering) ---
+    t_studentized = sqrt_n * fbar / omega
+    t_spa_obs = float(max(0.0, np.max(t_studentized)))
+
+    # Consistent recentering: drop models whose studentized mean is below the threshold.
+    threshold = -np.sqrt(2.0 * np.log(np.log(max(n, 3))))
+    g = np.where(t_studentized >= threshold, fbar, 0.0)
+
+    v_spa = np.maximum(
+        0.0, np.max(sqrt_n * (boot_means - g) / omega, axis=1)
+    )
+    spa_pvalue = float(np.mean(v_spa > t_spa_obs))
+
+    return SPAResult(
+        rc_pvalue=rc_pvalue,
+        spa_pvalue=spa_pvalue,
+        best_model=int(np.argmax(t_studentized)),
+        best_statistic=t_spa_obs,
+        n_models=ell,
+        n_obs=n,
+    )

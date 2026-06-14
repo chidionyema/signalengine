@@ -5,8 +5,10 @@ import polars as pl
 
 from signal_engine.features.numeric import calculate_momentum, calculate_realized_volatility
 from signal_engine.strategies.base import Strategy, StrategyMeta
+from signal_engine.strategies.registry import register
 
 
+@register("technical")
 class TimeSeriesMomentum(Strategy):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
