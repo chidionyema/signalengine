@@ -30,6 +30,7 @@ walk-forward and the combine are deterministic, the cost model is deterministic.
 from __future__ import annotations
 
 import datetime
+import os
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from typing import TYPE_CHECKING, Any
@@ -92,6 +93,78 @@ def _evaluate_param_set(
 
     pooled_score = float(sum(sharpes) / len(sharpes)) if sharpes else -float("inf")
     return strategy_name, params, pooled_score, oos_returns_by_symbol
+
+
+# ---------------------------------------------------------------------------
+# Parallel fan-out plumbing (scale hardening).
+#
+# The naive fan-out pickles the FULL `frames` dict into every one of the ~N_strategies x N_params
+# tasks. On macOS ('spawn') that is both the dominant IPC cost and a frequent BrokenProcessPool
+# trigger (a worker is killed mid-unpickle on large frames). Instead we ship the heavy, invariant
+# context — frames + cost model + window sizes — exactly ONCE per worker via the pool `initializer`,
+# stash it in a process-global, and submit only small (strategy_name, params) chunks. Each worker
+# then processes a whole chunk locally, so the number of futures is O(max_workers), not O(tasks).
+# ---------------------------------------------------------------------------
+_WORKER_CTX: dict[str, Any] = {}
+
+
+def _init_worker(
+    frames: dict[str, pl.DataFrame],
+    cost_model: CostModel,
+    train_bars: int,
+    test_bars: int,
+    step_bars: int,
+) -> None:
+    """Pool initializer: load the strategy library and cache the invariant fit context ONCE.
+
+    Runs once per worker process at startup. `initargs` (frames + cost model + window sizes) are
+    pickled a single time per worker, never per task, so large frames cross the process boundary
+    O(max_workers) times instead of O(tasks) times.
+    """
+    registry.load_library()
+    _WORKER_CTX["frames"] = frames
+    _WORKER_CTX["cost_model"] = cost_model
+    _WORKER_CTX["train_bars"] = train_bars
+    _WORKER_CTX["test_bars"] = test_bars
+    _WORKER_CTX["step_bars"] = step_bars
+
+
+def _evaluate_chunk(
+    chunk: list[tuple[str, dict[str, Any]]],
+) -> list[tuple[str, dict[str, Any], float, dict[str, list[float]]]]:
+    """Evaluate a chunk of (strategy_name, params) tasks in a worker, using the cached context.
+
+    Reads frames/cost-model/windows from ``_WORKER_CTX`` (populated by :func:`_init_worker`), so the
+    only thing pickled per task is the tiny ``(name, params)`` pair and the small result tuples.
+    """
+    ctx = _WORKER_CTX
+    return [
+        _evaluate_param_set(
+            strategy_name=name,
+            params=params,
+            frames=ctx["frames"],
+            cost_model=ctx["cost_model"],
+            train_bars=ctx["train_bars"],
+            test_bars=ctx["test_bars"],
+            step_bars=ctx["step_bars"],
+        )
+        for name, params in chunk
+    ]
+
+
+def _chunk(
+    tasks: list[tuple[str, dict[str, Any]]], n_chunks: int
+) -> list[list[tuple[str, dict[str, Any]]]]:
+    """Split ``tasks`` into at most ``n_chunks`` contiguous, near-equal chunks (no empty chunks)."""
+    n_chunks = max(1, min(n_chunks, len(tasks)))
+    size, rem = divmod(len(tasks), n_chunks)
+    chunks: list[list[tuple[str, dict[str, Any]]]] = []
+    start = 0
+    for i in range(n_chunks):
+        end = start + size + (1 if i < rem else 0)
+        chunks.append(tasks[start:end])
+        start = end
+    return chunks
 
 
 def _pooled_series(oos_returns_by_symbol: dict[str, list[float]]) -> list[float]:
@@ -181,22 +254,20 @@ def fit_pooled(
         # Process-pool fan-out. macOS uses 'spawn'; on large frames a worker can be killed
         # (OOM / native-library state after spawn) -> BrokenProcessPool. A fit must never crash
         # the caller, so fall back to a serial run on any pool failure.
+        #
+        # Heavy invariant context (frames + cost model + windows) is shipped ONCE per worker via the
+        # initializer, and tasks are chunked so there are O(max_workers) futures each carrying only
+        # small (name, params) pairs — the two changes that make the pool robust at real scale.
+        n_workers = max_workers if max_workers is not None else (os.cpu_count() or 1)
+        chunks = _chunk(tasks, n_workers)
         try:
-            with ProcessPoolExecutor(max_workers=max_workers) as pool:
-                futures = [
-                    pool.submit(
-                        _evaluate_param_set,
-                        strategy_name=name,
-                        params=params,
-                        frames=frames,
-                        cost_model=cost_model,
-                        train_bars=train_bars,
-                        test_bars=test_bars,
-                        step_bars=step_bars,
-                    )
-                    for name, params in tasks
-                ]
-                results = [f.result() for f in futures]
+            with ProcessPoolExecutor(
+                max_workers=n_workers,
+                initializer=_init_worker,
+                initargs=(frames, cost_model, train_bars, test_bars, step_bars),
+            ) as pool:
+                futures = [pool.submit(_evaluate_chunk, chunk) for chunk in chunks]
+                results = [r for f in futures for r in f.result()]
         except (BrokenProcessPool, OSError):
             results = _run_serial()
 

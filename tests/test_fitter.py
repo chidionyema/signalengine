@@ -28,7 +28,7 @@ import pytest
 from signal_engine.config import get_settings
 from signal_engine.costs.cost_model import CostModel
 from signal_engine.research.fit_store import FitStore, FittedModel, fit_data_hash
-from signal_engine.research.fitter import fit_pooled
+from signal_engine.research.fitter import _chunk, fit_pooled
 from signal_engine.strategies import registry
 
 # Tiny walk-forward windows + short frames keep the full-library sweep fast yet still produce a
@@ -170,6 +170,30 @@ def test_fit_pooled_one_param_set_per_strategy(serial_models):
     for models in (models_one, models_many):
         names = [m.strategy_name for m in models]
         assert len(names) == len(set(names))
+
+
+def test_chunk_partitions_tasks_evenly_and_completely():
+    """`_chunk` splits the task list into <= n near-equal contiguous chunks, losing nothing.
+
+    This underpins the scale-hardened fan-out: one future per chunk (O(max_workers) futures), with
+    the heavy frames shipped once per worker via the initializer rather than once per task.
+    """
+    tasks = [(f"s{i}", {"p": i}) for i in range(10)]
+
+    # Even-ish split into 3: sizes [4, 3, 3], contiguous, complete, no empties.
+    chunks = _chunk(tasks, 3)
+    assert [len(c) for c in chunks] == [4, 3, 3]
+    assert [t for c in chunks for t in c] == tasks  # order-preserving, lossless
+    assert all(c for c in chunks)  # no empty chunk
+
+    # More chunks requested than tasks -> one task per chunk, never an empty chunk.
+    singles = _chunk(tasks[:2], 5)
+    assert [len(c) for c in singles] == [1, 1]
+
+    # Degenerate worker counts clamp to a single chunk holding everything.
+    assert _chunk(tasks, 0) == [tasks]
+    assert _chunk(tasks, 1) == [tasks]
+    assert _chunk([], 4) == [[]]
 
 
 def test_fit_pooled_parallel_matches_serial(serial_models, serial_universe):
