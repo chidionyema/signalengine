@@ -20,8 +20,15 @@ def ingest_yfinance_ohlcv(
     symbol: str,
     start_date: str = "2015-01-01",
     bar: str = "1d",
+    asset_class: str = "us_equities",
 ) -> None:
-    """Idempotent Yahoo Finance OHLCV fetch → local store, schema-identical to crypto."""
+    """Idempotent Yahoo Finance OHLCV fetch → local store, schema-identical to crypto.
+
+    `asset_class` selects the store partition. Yahoo Finance serves equities, FX
+    (e.g. ``EURUSD=X``) and futures (e.g. ``GC=F``) through the identical `.history()`
+    contract, so forex/commodities ingest is this same path with a different partition —
+    see the thin wrappers in `yfinance_macro`.
+    """
     ticker = yf.Ticker(symbol)
     df_yf = ticker.history(start=start_date, interval=bar, auto_adjust=False)
     if df_yf is None or df_yf.empty:
@@ -71,4 +78,4 @@ def ingest_yfinance_ohlcv(
         ]
     )
 
-    write_ohlcv(df, symbol, "us_equities")
+    write_ohlcv(df, symbol, asset_class)

@@ -23,6 +23,10 @@ from signal_engine.config import get_settings
 from signal_engine.costs.cost_model import CostModel
 from signal_engine.data.ingest.ccxt_crypto import ingest_binance_ohlcv
 from signal_engine.data.ingest.yfinance_equities import ingest_yfinance_ohlcv
+from signal_engine.data.ingest.yfinance_macro import (
+    ingest_yfinance_commodities,
+    ingest_yfinance_forex,
+)
 from signal_engine.data.store import read_ohlcv
 from signal_engine.obs.logging import configure_logging, get_logger
 from signal_engine.portfolio.risk import correlation_combine
@@ -40,6 +44,10 @@ def _ingest(symbol: str, asset_class: str) -> None:
         ingest_binance_ohlcv(symbol, timeframe="1d", start_date="2021-01-01T00:00:00Z")
     elif asset_class == "us_equities":
         ingest_yfinance_ohlcv(symbol)
+    elif asset_class == "forex":
+        ingest_yfinance_forex(symbol)
+    elif asset_class == "commodities":
+        ingest_yfinance_commodities(symbol)
     else:
         raise ValueError(f"unknown asset_class {asset_class!r}")
 
