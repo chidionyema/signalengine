@@ -1,3 +1,4 @@
-from signal_engine.execution.brokers.binance_testnet import BinanceTestnetVenue
+from .binance_live import BinanceLiveVenue
+from .binance_testnet import BinanceTestnetVenue
 
-__all__ = ["BinanceTestnetVenue"]
+__all__ = ["BinanceTestnetVenue", "BinanceLiveVenue"]

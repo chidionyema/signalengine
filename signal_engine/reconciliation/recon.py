@@ -1,6 +1,7 @@
 import logging
 from dataclasses import dataclass
 
+from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.venue import ExecutionVenue
 
 
@@ -113,3 +114,34 @@ def run_full_reconciliation(
         slippage_realised_vs_modelled=cost_gap,
         tracking_ratio=tracking_ratio,
     )
+
+
+def recon_halt_on_mismatch(
+    report: ReconReport,
+    kill_switch: KillSwitch,
+    *,
+    position_tolerance: float = 1e-6,
+    cash_tolerance: float = 1e-6,
+) -> bool:
+    """Trip the kill-switch if reconciliation failed. Returns True if tripped.
+
+    A "failed" reconciliation is one with:
+      - `ledger_match == False`, OR
+      - any position mismatch with |delta| > position_tolerance, OR
+      - |cash_delta| > cash_tolerance.
+
+    The kill-switch is the safety primitive: once tripped, all pre-trade-gated orders reject.
+    """
+    if not report.ledger_match:
+        kill_switch.trip(
+            f"recon_mismatch: cash_delta={report.cash_delta}, "
+            f"mismatches={report.position_mismatches}"
+        )
+        return True
+    if any(abs(v) > position_tolerance for v in report.position_mismatches.values()):
+        kill_switch.trip(f"recon_position_mismatch: {report.position_mismatches}")
+        return True
+    if abs(report.cash_delta) > cash_tolerance:
+        kill_switch.trip(f"recon_cash_mismatch: {report.cash_delta}")
+        return True
+    return False

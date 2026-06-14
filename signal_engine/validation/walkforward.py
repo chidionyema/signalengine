@@ -44,10 +44,14 @@ def simulate_segment(
 ) -> tuple[list[float], list[float], list[float]]:
     """Point-in-time OOS simulation over the half-open bar range [start, end).
 
-    `df` must already carry `asset_return` and `volatility` (see `prepare_returns`). Returns
-    (strategy_returns, costs, market_returns). The weight held over bar t is decided from
-    features available only up to t-1 — no lookahead. Returns are GROSS; costs are returned
-    separately so net-of-cost and cost-margin checks can use them.
+    `df` must already carry `asset_return` and `volatility` (see `prepare_returns`).
+
+    The weight held over bar t is decided from features at as_of = bar (t-1)'s timestamp.
+    The strategy's `features` method is called on the rows up to t-1 so that the
+    strategy-specific columns (momentum, z-score, etc.) are present when
+    `target_position` is invoked. Passing the raw OHLCV frame (without these columns)
+    would yield a vacuous all-zero return series because the strategy cannot find its
+    required columns — the bug the C9 wiring exposed and which this fix corrects.
     """
     strat_returns: list[float] = []
     costs: list[float] = []
@@ -58,10 +62,15 @@ def simulate_segment(
         current_bar = df.row(global_idx, named=True)
         symbol = current_bar["symbol"]
 
-        # Features available up to the PREVIOUS bar (t-1) generate the weight held over t.
-        features_up_to_prev = df.slice(0, global_idx)
-        target_weights = strategy.target_position(features_up_to_prev, params)
-        target_weight = target_weights.get(symbol, 0.0)
+        if global_idx == 0:
+            target_weight = 0.0
+        else:
+            prev_bar = df.row(global_idx - 1, named=True)
+            as_of = prev_bar["timestamp_utc"]
+            features_up_to_prev = df.slice(0, global_idx)
+            computed_features = strategy.features(features_up_to_prev, as_of=as_of)
+            target_weights = strategy.target_position(computed_features, params)
+            target_weight = target_weights.get(symbol, 0.0)
 
         prev_weight = current_weights.get(symbol, 0.0)
         trade_weight = target_weight - prev_weight

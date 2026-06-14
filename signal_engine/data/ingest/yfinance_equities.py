@@ -41,7 +41,10 @@ def ingest_yfinance_ohlcv(
             "Volume": "volume",
         }
     )
-    df_yf["timestamp_utc"] = df_yf["timestamp_utc"].dt.tz_localize(None)
+    # Guard for both yfinance versions: tz_localize(None) raises on a tz-naive Series
+    # (CI fixture case) and is required on a tz-aware one (real yfinance case).
+    if df_yf["timestamp_utc"].dt.tz is not None:
+        df_yf["timestamp_utc"] = df_yf["timestamp_utc"].dt.tz_localize(None)
 
     # `as_of` is the bar's close time — the moment the value is actually knowable.
     duration = datetime.timedelta(days=1) if bar == "1d" else datetime.timedelta(days=1)
