@@ -5,6 +5,20 @@ import datetime
 import polars as pl
 
 
+def _over(expr: pl.Expr, df: pl.DataFrame) -> pl.Expr:
+    """Partition a sequential window expression by symbol on a multi-symbol panel.
+
+    Every primitive here (`shift`, `rolling_*`, `ewm_mean`) is sequential along the frame's row
+    order. On a single-symbol frame that is correct as written; on a *stacked panel* (many symbols
+    in one frame) a bare window would bleed across symbol boundaries, so the whole expression is
+    evaluated independently within each symbol partition. `.over("symbol")` on a single-symbol
+    frame is a no-op (one partition), and it is bit-identical to computing each symbol separately
+    even when rows are interleaved by timestamp — so this is a strict, backward-compatible
+    generalisation that unlocks one-pass cross-sectional (panel) feature computation.
+    """
+    return expr.over("symbol") if "symbol" in df.columns else expr
+
+
 def calculate_momentum(
     df: pl.DataFrame, lookback_days: int, as_of: datetime.datetime
 ) -> pl.DataFrame:
@@ -20,9 +34,9 @@ def calculate_momentum(
 
     # Momentum = (Close_t / Close_{t - lookback}) - 1
     result = filtered.with_columns(
-        (pl.col("close") / pl.col("close").shift(lookback_days) - 1.0).alias(
-            f"momentum_{lookback_days}d"
-        )
+        _over(
+            pl.col("close") / pl.col("close").shift(lookback_days) - 1.0, filtered
+        ).alias(f"momentum_{lookback_days}d")
     )
 
     return result
@@ -43,14 +57,16 @@ def calculate_realized_volatility(
 
     # Calculate daily returns
     result = filtered.with_columns(
-        (pl.col("close") / pl.col("close").shift(1) - 1.0).alias("daily_return")
+        _over(pl.col("close") / pl.col("close").shift(1) - 1.0, filtered).alias(
+            "daily_return"
+        )
     )
 
     # Calculate rolling standard deviation of daily returns
     result = result.with_columns(
-        pl.col("daily_return")
-        .rolling_std(window_size=window_days)
-        .alias(f"realized_vol_{window_days}d")
+        _over(
+            pl.col("daily_return").rolling_std(window_size=window_days), result
+        ).alias(f"realized_vol_{window_days}d")
     )
 
     return result
@@ -76,7 +92,9 @@ def calculate_zscore(
     mean = pl.col("close").rolling_mean(window_size=window_days)
     std = pl.col("close").rolling_std(window_size=window_days)
     return filtered.with_columns(
-        ((pl.col("close") - mean) / std).alias(f"zscore_{window_days}d")
+        _over((pl.col("close") - mean) / std, filtered).alias(
+            f"zscore_{window_days}d"
+        )
     )
 
 
@@ -97,8 +115,8 @@ def calculate_donchian_breakout(
     prior_high = pl.col("high").shift(1).rolling_max(window_size=window_days)
     prior_low = pl.col("low").shift(1).rolling_min(window_size=window_days)
     return filtered.with_columns(
-        prior_high.alias(f"donchian_high_{window_days}d"),
-        prior_low.alias(f"donchian_low_{window_days}d"),
+        _over(prior_high, filtered).alias(f"donchian_high_{window_days}d"),
+        _over(prior_low, filtered).alias(f"donchian_low_{window_days}d"),
     )
 
 
@@ -123,7 +141,7 @@ def calculate_rsi(
     # rs = avg_gain / avg_loss; rsi = 100 - 100/(1+rs). Guard divide-by-zero (flat losses -> 100).
     rs = avg_gain / avg_loss
     rsi = pl.when(avg_loss == 0).then(100.0).otherwise(100.0 - (100.0 / (1.0 + rs)))
-    return filtered.with_columns(rsi.alias(f"rsi_{window_days}d"))
+    return filtered.with_columns(_over(rsi, filtered).alias(f"rsi_{window_days}d"))
 
 
 def calculate_ma_crossover(
@@ -141,7 +159,9 @@ def calculate_ma_crossover(
     fast = pl.col("close").rolling_mean(window_size=fast_days)
     slow = pl.col("close").rolling_mean(window_size=slow_days)
     return filtered.with_columns(
-        ((fast - slow) / pl.col("close")).alias(f"ma_cross_{fast_days}_{slow_days}")
+        _over((fast - slow) / pl.col("close"), filtered).alias(
+            f"ma_cross_{fast_days}_{slow_days}"
+        )
     )
 
 
@@ -161,7 +181,9 @@ def calculate_vol_ratio(
     short_vol = ret.rolling_std(window_size=short_days)
     long_vol = ret.rolling_std(window_size=long_days)
     return filtered.with_columns(
-        (short_vol / long_vol).alias(f"vol_ratio_{short_days}_{long_days}")
+        _over(short_vol / long_vol, filtered).alias(
+            f"vol_ratio_{short_days}_{long_days}"
+        )
     )
 
 
@@ -192,7 +214,9 @@ def calculate_macd(
     macd = ema_fast - ema_slow
     macd_signal = macd.ewm_mean(span=signal, adjust=False)
     hist = macd - macd_signal
-    return filtered.with_columns(hist.alias(f"macd_hist_{fast}_{slow}_{signal}"))
+    return filtered.with_columns(
+        _over(hist, filtered).alias(f"macd_hist_{fast}_{slow}_{signal}")
+    )
 
 
 def calculate_atr(
@@ -218,5 +242,5 @@ def calculate_atr(
         (pl.col("low") - prev_close).abs(),
     )
     return filtered.with_columns(
-        tr.rolling_mean(window_size=window).alias(f"atr_{window}d")
+        _over(tr.rolling_mean(window_size=window), filtered).alias(f"atr_{window}d")
     )

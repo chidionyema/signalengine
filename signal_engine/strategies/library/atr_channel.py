@@ -38,9 +38,15 @@ class ATRChannel(Strategy):
     def features(self, data: pl.DataFrame, as_of: datetime.datetime) -> pl.DataFrame:
         for w in self.meta.param_ranges["window"]:
             data = calculate_atr(data, window=w, as_of=as_of)
-        # prior_close is trailing by construction (shift(1) is causal).
+        # prior_close is trailing by construction (shift(1) is causal). On a stacked multi-symbol
+        # panel the shift must be partitioned by symbol or it would bleed the previous symbol's
+        # close across the boundary; `.over("symbol")` is a no-op on a single-symbol frame, so this
+        # is correct in both the per-symbol and cross-sectional paths.
         # m is NOT a feature — it is a strategy parameter applied in target_position.
-        return data.with_columns(pl.col("close").shift(1).alias("prior_close"))
+        prior_close = pl.col("close").shift(1)
+        if "symbol" in data.columns:
+            prior_close = prior_close.over("symbol")
+        return data.with_columns(prior_close.alias("prior_close"))
 
     def target_position(self, features: pl.DataFrame, params: dict[str, Any]) -> dict[str, float]:
         window = params.get("window", self.meta.params["window"])

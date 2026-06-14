@@ -149,6 +149,56 @@ def _scope_models(
     )
 
 
+def _scope_weights(
+    *,
+    scope_frames: dict[str, pl.DataFrame],
+    ts: datetime.datetime,
+    models: list[FittedModel],
+    train_bars: int,
+    test_bars: int,
+    max_leverage: float,
+) -> dict[str, float]:
+    """Combined target weight for EVERY symbol in a scope, in ONE cross-sectional pass.
+
+    The pooled fit shares one parameterisation across the whole asset class, so a strategy's signal
+    for every name can be produced by a SINGLE ``features``/``target_position`` call over a stacked
+    panel of all the scope's prior bars — instead of one call per (strategy, symbol). The feature
+    primitives partition by ``symbol`` internally (``features.numeric._over``), so the panel result
+    is bit-identical to the per-symbol path; this just removes the per-symbol Python loop (and its
+    ~6ms-per-eval polars overhead) from the hot path — the real latency lever at hundreds of assets.
+
+    No-lookahead: each symbol's panel rows are strictly BEFORE ``ts``, and ``as_of`` is the maximum
+    such timestamp. Every symbol's rows are ``<= its own max <= the panel max``, so filtering on
+    the shared ``as_of`` keeps each symbol's full prior history — exactly the row set the per-symbol
+    path uses. Symbols with too little history to fit the train+test window contribute no signal,
+    matching the per-symbol guard in :func:`_combined_weight`.
+    """
+    priors: dict[str, pl.DataFrame] = {}
+    for symbol, df in scope_frames.items():
+        prior = df.filter(pl.col("timestamp_utc") < ts)
+        if prior.height >= train_bars + test_bars:
+            priors[symbol] = prior
+    if not priors or not models:
+        return {}
+
+    panel = pl.concat(list(priors.values()))
+    as_of = cast(datetime.datetime, panel["timestamp_utc"].max())
+
+    net: dict[str, float] = dict.fromkeys(priors, 0.0)
+    for model in models:
+        weight = model.weight
+        if weight == 0.0:
+            continue
+        strat = registry.get(model.strategy_name)
+        feats = strat.features(panel, as_of=as_of)
+        target = strat.target_position(feats, model.params)
+        for symbol in net:
+            raw = max(-1.0, min(1.0, float(target.get(symbol, 0.0))))
+            net[symbol] += weight * raw
+
+    return {s: max(-max_leverage, min(max_leverage, w)) for s, w in net.items()}
+
+
 def _combined_weight(
     symbol: str,
     df_prior: pl.DataFrame,
@@ -157,6 +207,7 @@ def _combined_weight(
     scope_frames: dict[str, pl.DataFrame],
     ts: datetime.datetime,
     fit_cache: dict[str, dict[str, Any]],
+    weight_cache: dict[str, dict[str, Any]],
     cost_model: CostModel,
     train_bars: int,
     test_bars: int,
@@ -169,8 +220,12 @@ def _combined_weight(
     """Net combined target weight for ``symbol``, using only prior bars (no-lookahead).
 
     Pure INFERENCE in the common case: the scope's fitted models (shared hyperparameters + combine
-    weights) are resolved once per ``step_bars`` cadence and cached in ``fit_cache``; every bar in
-    between just evaluates the cheap ``target_position`` under those fixed params. The expensive
+    weights) are resolved once per ``step_bars`` cadence and cached in ``fit_cache``. The per-bar
+    signal itself is computed cross-sectionally for the WHOLE scope in one pass
+    (:func:`_scope_weights`) and memoised in ``weight_cache`` keyed by scope for the current bar, so
+    the first symbol of a scope at a given bar pays the compute and every other symbol just reads
+    its entry — strategy ``features`` runs ``n_models`` times per scope-bar, not
+    ``n_models * n_symbols``. The expensive
     parameter search lives in ``_scope_models``/``fit_pooled`` and runs at most once per cadence per
     scope — never per bar, never per asset.
     """
@@ -198,21 +253,21 @@ def _combined_weight(
     if not models:
         return 0.0
 
-    as_of = cast(datetime.datetime, df_prior["timestamp_utc"].max())
+    # Cross-sectional signal: computed once per (scope, bar), read by every symbol in the scope.
+    cached = weight_cache.get(scope)
+    if cached is None or int(cached["bar"]) != bar_idx:
+        weights = _scope_weights(
+            scope_frames=scope_frames,
+            ts=ts,
+            models=models,
+            train_bars=train_bars,
+            test_bars=test_bars,
+            max_leverage=max_leverage,
+        )
+        cached = {"bar": bar_idx, "weights": weights}
+        weight_cache[scope] = cached
 
-    # Cheap per-bar signal: today's raw directional weight per strategy under the shared params.
-    net = 0.0
-    for model in models:
-        weight = model.weight
-        if weight == 0.0:
-            continue
-        strat = registry.get(model.strategy_name)
-        feats = strat.features(df_prior, as_of=as_of)
-        target = strat.target_position(feats, model.params)
-        raw = max(-1.0, min(1.0, float(target.get(symbol, 0.0))))
-        net += weight * raw
-
-    return max(-max_leverage, min(max_leverage, float(net)))
+    return float(cast("dict[str, float]", cached["weights"]).get(symbol, 0.0))
 
 
 def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
@@ -269,6 +324,9 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
     fit_store = FitStore(Path(settings.data.path) / "fits.duckdb")
     # Per-scope fit cache: the pooled fit is resolved only on the step_bars cadence.
     fit_cache: dict[str, dict[str, Any]] = {}
+    # Per-scope cross-sectional weight cache: the scope's panel signal is computed once per bar
+    # (the first symbol of the scope pays it) and reused by every other symbol in that scope.
+    weight_cache: dict[str, dict[str, Any]] = {}
 
     # Internal ledger we maintain in parallel so reconciliation has something to check the venue
     # against. ``_entry_prices`` / ``_sides`` feed the per-position stop-loss.
@@ -393,6 +451,7 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
                 scope_frames=scope_frames[scope_of[symbol]],
                 ts=ts,
                 fit_cache=fit_cache,
+                weight_cache=weight_cache,
                 cost_model=cost_model,
                 train_bars=train_bars,
                 test_bars=test_bars,
