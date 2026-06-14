@@ -33,6 +33,8 @@ def ingest_stooq_ohlcv(
         # Offline/no-quota fallback: do not write anything; downstream stays empty.
         return
 
+    # Stooq returns the full history; trim to start_date as we parse.
+    start_dt = datetime.datetime.strptime(start_date, "%Y-%m-%d")
     reader = csv.DictReader(io.StringIO(raw))
     rows: list[dict[str, object]] = []
     for r in reader:
@@ -40,9 +42,12 @@ def ingest_stooq_ohlcv(
         if not date_str:
             continue
         try:
+            ts = datetime.datetime.strptime(date_str, "%Y-%m-%d")
+            if ts < start_dt:
+                continue
             rows.append(
                 {
-                    "timestamp_utc": datetime.datetime.strptime(date_str, "%Y-%m-%d"),
+                    "timestamp_utc": ts,
                     "open": float(r["Open"]),
                     "high": float(r["High"]),
                     "low": float(r["Low"]),
@@ -54,12 +59,6 @@ def ingest_stooq_ohlcv(
             # Malformed row → skip; do not abort the whole pull.
             continue
 
-    if not rows:
-        return
-
-    # Stooq returns the full history; trim to start_date.
-    start_dt = datetime.datetime.strptime(start_date, "%Y-%m-%d")
-    rows = [r for r in rows if r["timestamp_utc"] >= start_dt]
     if not rows:
         return
 
