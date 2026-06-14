@@ -5,6 +5,7 @@
 universe:
   start_with: crypto              # one asset class first: free data, 24/7, real testnet
   instruments: ["BTC/USDT"]
+  equities: []                    # M6: US-equities symbols (e.g. ["AAPL","MSFT"]) — empty keeps crypto path unchanged
   bar: 1d
 
 data:
@@ -41,6 +42,7 @@ paper:
 
 risk:
   sizing: vol_target
+  vol_target: 0.10                # C9: target annualised vol for the correlation combine
   caps:
     leverage: 2
     per_instrument: 0.1
@@ -51,9 +53,21 @@ llm:                              # numeric core stays deterministic; LLM only i
   policy: use_where_it_earns_it
   used_in: [ingestion, research]
   cache: true
+  cache_path: llm_features.duckdb # C10: cache store for LLM-derived features
+  model: null                     # C10: default Anthropic model id; null => feature disabled
   spend_budget:
     daily_cap_usd: 2
     alarm: true
+
+execution:                        # M7: paper by default, explicitly armed to go live
+  mode: internal_sim              # Literal["internal_sim","testnet","live"]; default-safe
+  pre_trade_checks: []
+  order_timeout_sec: 30
+  retry_max: 3
+
+ramp:                             # M7: gated capital ramp, default stays at paper_forward
+  stage: paper_forward
+  evidence_required: []
 
 obs:
   logging: structured_json

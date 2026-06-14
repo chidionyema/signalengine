@@ -19,6 +19,7 @@ _CONFIG_PATH = _REPO_ROOT / "config.yaml"
 class UniverseConfig(BaseModel):
     start_with: str
     instruments: list[str]
+    equities: list[str] = []  # NEW (M6): US-equities symbols consumed by the equities ingest path.
     bar: str
 
 
@@ -71,6 +72,7 @@ class RiskConfig(BaseModel):
     sizing: str
     caps: CapsConfig
     combine: str = "correlation_aware"
+    vol_target: float = 0.10  # NEW (C9): annualised vol target for the correlation combine.
 
 
 class SpendBudget(BaseModel):
@@ -82,7 +84,21 @@ class LLMConfig(BaseModel):
     policy: str
     used_in: list[str]
     cache: bool = True
+    cache_path: str = "llm_features.duckdb"  # NEW (C10): DuckDB file for cached LLM features.
+    model: str | None = None  # NEW (C10): default Anthropic model id; None => feature disabled.
     spend_budget: SpendBudget
+
+
+class ExecutionConfig(BaseModel):
+    mode: str = "internal_sim"  # NEW (M7): Literal["internal_sim","testnet","live"], default-safe.
+    pre_trade_checks: list[str] = Field(default_factory=list)
+    order_timeout_sec: int = 30
+    retry_max: int = 3
+
+
+class CapitalRampConfig(BaseModel):
+    stage: str = "paper_forward"  # NEW (M7): one of paper_forward/tiny_real/scaled.
+    evidence_required: list[str] = Field(default_factory=list)
 
 
 class ObsConfig(BaseModel):
@@ -98,6 +114,8 @@ class Settings(BaseModel):
     paper: PaperConfig
     risk: RiskConfig
     llm: LLMConfig
+    execution: ExecutionConfig = ExecutionConfig()  # NEW (M7)
+    ramp: CapitalRampConfig = CapitalRampConfig()  # NEW (M7)
     obs: ObsConfig
 
     @property

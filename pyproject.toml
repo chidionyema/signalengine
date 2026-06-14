@@ -13,6 +13,7 @@ dependencies = [
     "duckdb>=1.0",
     "pyarrow>=16.0",
     "ccxt>=4.3",
+    "yfinance>=0.2",
     "pyyaml>=6.0",
     "pydantic>=2.7",
     "structlog>=24.1",
