@@ -4,7 +4,7 @@ New segmented architecture (forward_mode_incremental_llm.md):
 
     CYCLE:
       1. Thread:  run_llm_pipeline()  -> poll news -> write raw_news -> LLM -> llm_features.duckdb
-      2. Main:   run_forward()        -> warmup + one live tick -> OMS -> persist venue state
+      2. Main:   runner.tick()        -> fetches bar -> steps state -> OMS -> persist venue state
       3. Main:   heartbeat            -> record health heartbeat
       4. Main:   sleep until next bar boundary
 
@@ -25,6 +25,7 @@ from typing import Any
 from signal_engine.config import get_settings
 from signal_engine.data.ingest.news_ingest import (
     ingest_simulated_news,
+    ingest_yfinance_news,
     read_unprocessed_news,
 )
 from signal_engine.obs.alerts import alert_risk_halt, send_alert
@@ -32,7 +33,7 @@ from signal_engine.obs.health import HealthMonitor
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.scheduler.fit_universe import fit_universe
 from signal_engine.scheduler.run_basket import _universe
-from signal_engine.scheduler.run_forward import run_forward
+from signal_engine.scheduler.run_forward import ForwardRunner
 
 logger = logging.getLogger("daemon")
 
@@ -60,6 +61,7 @@ def run_llm_pipeline(
     Returns a summary dict: {n_news, n_llm_written, errors}.
     """
     from signal_engine.agents.llm_features import build_llm_feature
+    from signal_engine.agents.worldview_builder import WorldviewBuilder
 
     errors: list[str] = []
     n_news = 0
@@ -70,9 +72,7 @@ def run_llm_pipeline(
         if simulated:
             n_news = ingest_simulated_news(symbols=symbols, n_items=20)
         else:
-            # TODO (Phase 1 external): replace with real Alpaca News / NewsAPI polling.
-            # For now fall back to simulated news.
-            n_news = ingest_simulated_news(symbols=symbols, n_items=5)
+            n_news = ingest_yfinance_news(symbols=symbols)
 
         logger.info("news ingested: %d items", n_news)
 
@@ -117,6 +117,19 @@ def run_llm_pipeline(
                 errors.append(f"{sym}: {exc}")
                 logger.warning("LLM call failed for %s: %s", sym, exc)
 
+        # Step 4: Build worldview state from the same news (hourly extraction)
+        # Uses Haiku model, O(1) token cost, writes to worldview_state table.
+        try:
+            now = datetime.datetime.now(datetime.UTC)
+            wv_builder = WorldviewBuilder()
+            wv_result = wv_builder.build_hourly(symbols=symbols, as_of=now)
+            logger.info(
+                "worldview hourly: %d processed, %d written, errors=%s",
+                wv_result["n_processed"], wv_result["n_written"], wv_result["errors"],
+            )
+        except Exception as exc:
+            logger.warning("worldview build failed: %s", exc)
+
     except Exception as exc:
         errors.append(str(exc))
         logger.error("LLM pipeline error: %s", exc, exc_info=True)
@@ -144,8 +157,8 @@ def _llm_pipeline_thread(
 # Main cycle
 # ---------------------------------------------------------------------------
 
-def run_cycle() -> None:
-    """Execute one operational cycle: LLM pipeline + forward tick + heartbeat."""
+def run_cycle(runner: ForwardRunner) -> None:
+    """Execute one operational cycle: forward tick + heartbeat."""
     settings = get_settings()
     now = datetime.datetime.now(datetime.UTC)
 
@@ -153,10 +166,10 @@ def run_cycle() -> None:
     logger.info("--- Starting Operational Cycle: %s ---", now.isoformat())
 
     try:
-        # 1. Warmup + one forward tick
-        print("Running forward tick (warmup + live tick)...")
+        # 1. Forward tick using the persistent state runner
+        print("Running forward tick...")
         logger.info("Running forward tick...")
-        result = run_forward()
+        result = runner.tick()
 
         # 2. Emit heartbeat
         monitor = HealthMonitor(settings.store_path)
@@ -182,7 +195,7 @@ def run_cycle() -> None:
 
 
 def main() -> None:
-    """Main loop: start LLM pipeline thread, then run forward cycles."""
+    """Main loop: start LLM pipeline thread, warmup state, then run forward cycles."""
     settings = get_settings()
     print("Signal Engine Daemon Started. Press Ctrl+C to stop.")
     logger.info("Signal Engine Daemon starting...")
@@ -209,9 +222,15 @@ def main() -> None:
     except Exception as exc:
         logger.warning("initial fit_universe failed: %s (continuing anyway)", exc)
 
+    # Initialize and warm up the ForwardRunner
+    print("Initializing state and warming up trailing bars...")
+    runner = ForwardRunner()
+    runner.warmup()
+    print("Warmup complete. Entering live loop.")
+
     # Main forward loop
     while True:
-        run_cycle()
+        run_cycle(runner)
 
         # Sleep until next bar boundary (1 minute for 1m bars; configurable)
         bar_seconds = getattr(settings.universe, "bar_seconds", 60)

@@ -9,7 +9,7 @@ Schema (DuckDB):
         symbol       VARCHAR  -- canonical symbol, e.g. "BTC/USDT"
         timestamp_utc TIMESTAMP -- when the news was published
         as_of        TIMESTAMP -- when the news became available to the engine (>= timestamp_utc)
-        source       VARCHAR  -- e.g. "alpaca", "newsapi", "simulated"
+        source       VARCHAR  -- e.g. "alpaca", "newsapi", "yfinance"
         headline     VARCHAR
         body         TEXT
         ingested_at  TIMESTAMP -- UTC wall clock at write time
@@ -35,6 +35,7 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
+import yfinance as yf
 
 from signal_engine.config import get_settings
 
@@ -128,7 +129,7 @@ def ingest_news_batch(
             rows,
         )
 
-    logger.info("ingested %d news items (%d rows written)", len(items), len(rows))
+    logger.info("ingested %d news items (%d rows written) from %s", len(items), len(rows), source)
     return len(rows)
 
 
@@ -188,6 +189,58 @@ def news_since(when: datetime.datetime) -> list[dict[str, Any]]:
         as_of=datetime.datetime.now(datetime.UTC),
         since=when,
     )
+
+
+# ---------------------------------------------------------------------------
+# Real News fetchers
+# ---------------------------------------------------------------------------
+
+def ingest_yfinance_news(symbols: list[str]) -> int:
+    """Ingest real news from Yahoo Finance for the given symbols."""
+    items = []
+    
+    for symbol in symbols:
+        try:
+            # Map canonical symbols (BTC/USDT -> BTC-USD for yfinance)
+            yf_symbol = symbol
+            if "/" in symbol:
+                base, quote = symbol.split("/")
+                yf_symbol = f"{base}-{quote}"
+                
+            ticker = yf.Ticker(yf_symbol)
+            news = ticker.news
+            if not news:
+                continue
+                
+            for article in news:
+                # Handle varying yfinance news format responses
+                content = article.get("content", article)
+                title = content.get("title", "")
+                if not title:
+                    continue
+                    
+                pub_date = content.get("pubDate", "")
+                if pub_date:
+                    try:
+                        ts = datetime.datetime.fromisoformat(pub_date.replace("Z", "+00:00"))
+                    except ValueError:
+                        ts = datetime.datetime.now(datetime.UTC)
+                else:
+                    ts = datetime.datetime.now(datetime.UTC)
+                
+                body = content.get("summary", "") or content.get("previewUrl", "")
+                
+                items.append({
+                    "symbol": symbol,
+                    "timestamp_utc": ts,
+                    "as_of": ts,
+                    "headline": title,
+                    "body": body,
+                })
+        except Exception as e:
+            logger.warning("Failed to fetch yfinance news for %s: %s", symbol, e)
+            
+    return ingest_news_batch(items, source="yfinance")
 
 
 # ---------------------------------------------------------------------------
