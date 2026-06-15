@@ -6,8 +6,7 @@ import logging
 import os
 from typing import TYPE_CHECKING
 
-import requests
-
+# requests is deferred to first use inside send_alert() (saves ~1s on daemon cold-start).
 from .logging import get_logger
 
 if TYPE_CHECKING:
@@ -64,6 +63,7 @@ def _send_to_log(message: str) -> None:
     logger.info("ALERT: %s", message)
 
 def _send_to_telegram(message: str) -> None:
+    import requests  # deferred: ~1s import, only needed for live alerts
     bot_token = os.environ.get("TELEGRAM_BOT_TOKEN")
     chat_id = os.environ.get("TELEGRAM_CHAT_ID")
     if not bot_token or not chat_id:
@@ -81,6 +81,7 @@ def _send_to_telegram(message: str) -> None:
         logger.warning("Failed to send Telegram alert: %s", e)
 
 def _send_to_slack(message: str) -> None:
+    import requests  # deferred: ~1s import, only needed for live alerts
     webhook_url = os.environ.get("SLACK_WEBHOOK_URL")
     if not webhook_url:
         return

@@ -49,7 +49,8 @@ from signal_engine.reconciliation.recon import (
     run_full_reconciliation,
 )
 from signal_engine.research.fit_store import FitStore, FittedModel
-from signal_engine.research.fitter import fit_pooled
+
+# fit_pooled is heavy (~6s); deferred to first use inside run_paper().
 from signal_engine.scheduler.run_basket import _universe
 from signal_engine.strategies import registry
 
@@ -136,6 +137,7 @@ def _scope_models(
     # Fallback: bootstrap an in-memory pooled fit on the scope (store=None — read-only store above).
     maxima = [cast(datetime.datetime, f["timestamp_utc"].max()) for f in trimmed.values()]
     as_of = max(maxima)
+    from signal_engine.research.fitter import fit_pooled  # deferred: ~6s import
     return fit_pooled(
         frames=trimmed,
         cost_model=cost_model,

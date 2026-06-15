@@ -35,7 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-import yfinance as yf
 
 from signal_engine.config import get_settings
 
@@ -197,6 +196,7 @@ def news_since(when: datetime.datetime) -> list[dict[str, Any]]:
 
 def ingest_yfinance_news(symbols: list[str]) -> int:
     """Ingest real news from Yahoo Finance for the given symbols."""
+    import yfinance as yf  # deferred: ~2s import, only needed for live news
     items = []
     
     for symbol in symbols:

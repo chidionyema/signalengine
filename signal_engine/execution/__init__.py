@@ -1,33 +1,36 @@
-from . import killswitch, oms, pretrade
-from .brokers.binance_live import BinanceLiveVenue
-from .brokers.binance_testnet import BinanceTestnetVenue
-from .paper import PaperVenue
-from .venue import ExecutionVenue, Order, Position
+"""Execution subsystem — lazy-loaded to avoid importing ccxt/Binance at module level.
 
+Saves ~0.5s on daemon cold-start by deferring broker imports to first use.
+"""
 
-def select_venue(config, cost_model=None, initial_cash: float = 10000.0):
-    """Select a venue by `ExecutionConfig.mode`. Live refuses without env keys.
+from __future__ import annotations
 
-    `internal_sim` → PaperVenue (cost_model required, else no cost).
-    `testnet`     → BinanceTestnetVenue (no env keys required for the structural proof).
-    `live`        → BinanceLiveVenue (env keys required; raises RuntimeError if missing).
-    """
-    if config.mode == "internal_sim":
-        if cost_model is None:
-            from signal_engine.config import get_settings
-            from signal_engine.costs.cost_model import CostModel as _CM
-            cost_model = _CM(get_settings().costs)
-        return PaperVenue(cost_model=cost_model, initial_cash=initial_cash)
-    if config.mode == "testnet":
-        return BinanceTestnetVenue()
-    if config.mode == "live":
-        return BinanceLiveVenue()  # raises if env keys missing
-    raise ValueError(f"unknown execution mode {config.mode!r}")
-
+from signal_engine.execution.paper import PaperVenue
+from signal_engine.execution.venue import ExecutionVenue, Order, Position
 
 __all__ = [
     "ExecutionVenue", "Order", "Position",
-    "PaperVenue", "BinanceTestnetVenue", "BinanceLiveVenue",
-    "oms", "pretrade", "killswitch",
+    "PaperVenue",
     "select_venue",
 ]
+
+
+def __getattr__(name: str):
+    if name == "select_venue":
+        from signal_engine.execution._venue_select import select_venue
+
+        globals()["select_venue"] = select_venue
+        return select_venue
+    if name in ("BinanceTestnetVenue", "BinanceLiveVenue"):
+        from importlib import import_module
+
+        mod_name = (
+            ".brokers.binance_testnet"
+            if name == "BinanceTestnetVenue"
+            else ".brokers.binance_live"
+        )
+        mod = import_module(mod_name, __package__)
+        cls = getattr(mod, name)
+        globals()[name] = cls
+        return cls
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

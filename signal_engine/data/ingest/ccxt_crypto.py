@@ -3,7 +3,6 @@ from __future__ import annotations
 import datetime
 import time
 
-import ccxt
 import polars as pl
 
 from signal_engine.data.store import write_ohlcv
@@ -14,10 +13,11 @@ def ingest_binance_ohlcv(
     timeframe: str = "1d",
     start_date: str = "2021-01-01T00:00:00Z",
 ) -> None:
-    """
-    Idempotent Binance OHLCV fetch via CCXT.
+    """Idempotent Binance OHLCV fetch via CCXT.
+
     Fetches all available bars since `start_date` and writes to the Parquet store.
     """
+    import ccxt  # deferred: ~1s import, not needed for read-only data loading
     exchange = ccxt.binance({"enableRateLimit": True})
     since = exchange.parse8601(start_date)
     limit = 1000  # Binance maximum per request

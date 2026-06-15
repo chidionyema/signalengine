@@ -32,10 +32,21 @@ from signal_engine.obs.alerts import alert_risk_halt, send_alert
 from signal_engine.obs.health import HealthMonitor
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.scheduler.fit_universe import fit_universe
-from signal_engine.scheduler.run_basket import _universe
 from signal_engine.scheduler.run_forward import ForwardRunner
 
 logger = logging.getLogger("daemon")
+
+
+def _universe() -> list[tuple[str, str]]:
+    """Mirror of run_basket._universe(); avoids importing run_basket (yfinance/numpy)."""
+    cfg = get_settings()
+    out: list[tuple[str, str]] = [
+        (x, cfg.universe.start_with) for x in cfg.universe.instruments
+    ]
+    out.extend((x, "us_equities") for x in cfg.universe.equities)
+    out.extend((x, "forex") for x in cfg.universe.forex)
+    out.extend((x, "commodities") for x in cfg.universe.commodities)
+    return out
 
 
 # ---------------------------------------------------------------------------

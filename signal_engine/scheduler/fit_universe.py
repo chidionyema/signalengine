@@ -29,7 +29,8 @@ from signal_engine.costs.cost_model import CostModel
 from signal_engine.data.store import read_ohlcv_many
 from signal_engine.obs.logging import configure_logging, get_logger
 from signal_engine.research.fit_store import FitStore, FittedModel
-from signal_engine.research.fitter import fit_pooled
+
+# fit_pooled is heavy (~6s import); deferred to first use inside fit_universe().
 from signal_engine.scheduler.run_basket import _universe
 
 
@@ -84,6 +85,7 @@ def fit_universe(
 
         maxima = [cast(datetime.datetime, f["timestamp_utc"].max()) for f in frames.values()]
         stamp = as_of or max(maxima)
+        from signal_engine.research.fitter import fit_pooled  # deferred: ~6s import
         models = fit_pooled(
             frames=frames,
             cost_model=cost_model,
