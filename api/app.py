@@ -212,7 +212,7 @@ def active_signals(
 
     results: list[dict[str, Any]] = []
 
-    for _, row in rankings.iter_rows(named=True):
+    for row in rankings.iter_rows(named=True):
         strat = str(row.get("Strategy", ""))
         instr = str(row.get("Instrument", ""))
         conf = float(row.get("Sharpe", 0.0))  # use Sharpe as confidence proxy

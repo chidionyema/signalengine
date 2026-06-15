@@ -316,8 +316,14 @@ class ForwardRunner:
             if df.is_empty():
                 continue
             
-            # Efficiently find first row > search_after
-            future_rows = df.filter(pl.col("timestamp_utc") > search_after)
+            # timestamp_utc in data is naive; search_after is tz-aware.
+            # Strip timezone for the comparison.
+            search_naive = (
+                search_after.astimezone(datetime.UTC).replace(tzinfo=None)
+                if search_after.tzinfo
+                else search_after
+            )
+            future_rows = df.filter(pl.col("timestamp_utc") > search_naive)
             if not future_rows.is_empty():
                 first_ts = future_rows["timestamp_utc"][0]
                 if next_ts is None or first_ts < next_ts:
