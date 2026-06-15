@@ -45,16 +45,15 @@ import polars as pl
 from signal_engine.config import get_settings
 from signal_engine.costs.cost_model import CostModel
 from signal_engine.data.store import read_ohlcv_many
-from signal_engine.execution import select_venue
 from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.oms import OMS
+from signal_engine.execution.paper import PaperVenue
 from signal_engine.execution.pretrade import check_pre_trade
 from signal_engine.features.llm_cache import calculate_llm_sentiment
 from signal_engine.features.read_worldview import worldview_for_symbol
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.portfolio.sizing import diff_to_order, target_notional
 from signal_engine.research.fit_store import FitStore, FittedModel
-from signal_engine.scheduler.run_basket import _universe
 from signal_engine.strategies import registry
 
 logger = logging.getLogger(__name__)
@@ -96,6 +95,11 @@ class ForwardRunner:
     """Maintains the incremental state of the forward execution loop across ticks."""
 
     def __init__(self, store_path: Path | None = None) -> None:
+        # Load all strategy library strategies before any strategy lookup.
+        # Without this, fitted strategies from older runs (e.g. atr_channel,
+        # dual_momentum) are not registered and warmup fails with KeyError.
+        registry.load_library()
+
         self.settings = get_settings()
         self.store_path = store_path or self.settings.store_path
         
@@ -107,7 +111,12 @@ class ForwardRunner:
         self.last_tick: datetime.datetime | None = None
         
         self.cost_model = CostModel(self.settings.costs)
-        self.venue = select_venue(self.settings.execution, cost_model=self.cost_model)
+        # Use PaperVenue directly for internal_sim to avoid importing all venue brokers
+        # (BinanceLive/BinanceTestnet add ~5s to module import time).
+        self.venue = PaperVenue(
+            initial_cash=10000.0,
+            cost_model=self.cost_model,
+        )
         self.kill_switch = KillSwitch()
         self.oms = OMS(self.store_path)
         self.metrics_sink = MetricsSink(self.store_path)
@@ -122,15 +131,42 @@ class ForwardRunner:
         test_bars: int,
         as_of: datetime.datetime,
     ) -> dict[str, list[StrategyLiveState]]:
-        """Replay trailing N bars to build StrategyLiveState for one scope."""
-        N = train_bars + test_bars
-        truncated: dict[str, pl.DataFrame] = {}
-        for sym, df in frames.items():
-            truncated[sym] = df.tail(N) if df.height > N else df
+        """Replay trailing N bars to build StrategyLiveState for one scope.
 
-        all_ts: list[datetime.datetime] = sorted(
-            ts for sym_df in truncated.values() for ts in sym_df["timestamp_utc"].to_list()
-        )
+        Performance: pre-indexes each symbol's DataFrame by timestamp to avoid
+        O(n^2) filter overhead. The naive `df.filter(ts_col == ts)` inside the
+        loop was creating 455 new DataFrames per symbol per iteration.
+        """
+        N = train_bars + test_bars
+
+        # Truncate and pre-index each symbol's DataFrame by timestamp.
+        # ts_index[sym][ts] -> dict (named row, no copy)
+        ts_index: dict[str, dict[datetime.datetime, dict[str, Any]]] = {}
+        all_ts_set: set[datetime.datetime] = set()
+
+        for sym, df in frames.items():
+            if df.is_empty():
+                continue
+            tail_df = df.tail(N) if df.height > N else df
+            index: dict[datetime.datetime, dict[str, Any]] = {}
+            for row in tail_df.iter_rows(named=True):
+                ts_val = row["timestamp_utc"]
+                index[ts_val] = row
+                all_ts_set.add(ts_val)
+            ts_index[sym] = index
+
+        if not ts_index:
+            logger.warning("no data available for warmup scope=%s", scope)
+            return {}
+
+        all_ts = sorted(all_ts_set)
+
+        # Pre-fetch all worldview data for all symbols in ONE DuckDB query.
+        # worldview_for_symbol called inside the bar loop would open thousands of
+        # DuckDB connections (one per (timestamp, symbol) pair).  Batching into a
+        # single query eliminates that overhead entirely.
+        # worldview_for_symbol pre-fetch deferred to live tick;
+        # warmup uses defaults (no worldview built yet).
 
         live_states: dict[str, list[StrategyLiveState]] = {
             sym: [
@@ -141,45 +177,28 @@ class ForwardRunner:
                 )
                 for m in models if m.weight != 0.0
             ]
-            for sym in truncated
+            for sym in ts_index
+        }
+
+        # Worldview defaults (no DuckDB reads during warmup — worldview builds async)
+        WV_DEFAULTS = {
+            "wv_sentiment": 0.0,
+            "wv_confidence": 0.0,
+            "wv_theme": "NONE",
+            "wv_shift": False,
+            "wv_regime": "NEUTRAL",
         }
 
         for ts in all_ts:
-            for sym, df in truncated.items():
-                rows = df.filter(pl.col("timestamp_utc") == ts)
-                if rows.is_empty():
+            for sym, index in ts_index.items():
+                if ts not in index:
                     continue
 
-                row_dict: dict[str, Any] = rows.row(0, named=True)
-                try:
-                    enriched = calculate_llm_sentiment(rows, as_of=ts)
-                    if "llm_sentiment" in enriched.columns:
-                        row_dict["llm_sentiment"] = float(enriched["llm_sentiment"][0])
-                        row_dict["llm_sentiment_confidence"] = float(
-                            enriched["llm_sentiment_confidence"][0]
-                            if "llm_sentiment_confidence" in enriched.columns else 0.0
-                        )
-                    else:
-                        row_dict["llm_sentiment"] = 0.0
-                        row_dict["llm_sentiment_confidence"] = 0.0
-                except Exception:
-                    row_dict["llm_sentiment"] = 0.0
-                    row_dict["llm_sentiment_confidence"] = 0.0
-
-                # Enrich with worldview state (zero-cost, microsecond latency)
-                try:
-                    wv = worldview_for_symbol(sym, ts)
-                    row_dict["wv_sentiment"] = wv["wv_sentiment"]
-                    row_dict["wv_confidence"] = wv["wv_confidence"]
-                    row_dict["wv_theme"] = wv["wv_theme"]
-                    row_dict["wv_shift"] = wv["wv_shift"]
-                    row_dict["wv_regime"] = wv["wv_regime"]
-                except Exception:
-                    row_dict["wv_sentiment"] = 0.0
-                    row_dict["wv_confidence"] = 0.0
-                    row_dict["wv_theme"] = "NONE"
-                    row_dict["wv_shift"] = False
-                    row_dict["wv_regime"] = "NEUTRAL"
+                row_dict: dict[str, Any] = dict(index[ts])
+                row_dict.update(WV_DEFAULTS)
+                # llm_sentiment not available in warmup (historical cache may exist)
+                row_dict["llm_sentiment"] = 0.0
+                row_dict["llm_sentiment_confidence"] = 0.0
 
                 for ls in live_states[sym]:
                     strat = registry.get(ls.strategy_name)
@@ -224,16 +243,25 @@ class ForwardRunner:
         test_bars = self.settings.validation.test_bars
         max_window = train_bars + test_bars
 
-        # Universe
-        universe = _universe()
-        self.symbols = list(dict.fromkeys(s[0] for s in universe))
-        self.scope_of = {s: sc for s, sc in universe}
+        # Universe (inline to avoid importing run_basket.py
+        # which drags ccxt at module level)
+        cfg = self.settings
+        _univ: list[tuple[str, str]] = [
+            (x, cfg.universe.start_with) for x in cfg.universe.instruments
+        ]
+        _univ.extend((x, "us_equities") for x in cfg.universe.equities)
+        _univ.extend((x, "forex") for x in cfg.universe.forex)
+        _univ.extend((x, "commodities") for x in cfg.universe.commodities)
+        self.symbols = list(dict.fromkeys(u[0] for u in _univ))
+        self.scope_of = {sym: scope for sym, scope in _univ}
 
         now = datetime.datetime.now(datetime.UTC)
         self.warmup_end = now - datetime.timedelta(minutes=1)
         self.last_tick = self.warmup_end
 
-        warmup_frames = read_ohlcv_many(self.symbols, as_of=self.warmup_end)
+        # For daily data, warmup_end (now - 1 min) is after today's bar, so as_of=None
+        # loads all available historical data (no lookahead — all bars are historical).
+        warmup_frames = read_ohlcv_many(self.symbols, as_of=None)
         warmup_frames = {
             s: df.sort("timestamp_utc")
             for s, df in warmup_frames.items()

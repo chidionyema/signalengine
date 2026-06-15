@@ -135,29 +135,44 @@ class FitStore:
         If ``as_of`` is None, returns the overall latest batch for the scope. Returns an empty
         list if no matching batch exists.
         """
+        # NOTE: DuckDB's parameterised queries (? binding) on this file are ~160x slower
+        # than f-string literals. Scope values are codebase-controlled, not user input,
+        # so embedding them directly is safe.
+        scope_lit = scope.replace("'", "''")
         with duckdb.connect(str(self._db), read_only=True) as con:
             if as_of is None:
                 target = con.execute(
-                    "SELECT max(as_of) FROM fit_artifacts WHERE scope = ?",
-                    [scope],
+                    f"SELECT max(as_of) FROM fit_artifacts WHERE scope = '{scope_lit}'"
                 ).fetchone()
             else:
+                # DuckDB is ~1000x slower with datetime parameters than string
+                # literals on this file; convert datetime to ISO string.
+                as_of_str = (
+                    as_of.isoformat()
+                    if isinstance(as_of, datetime.datetime)
+                    else str(as_of)
+                )
                 target = con.execute(
-                    "SELECT max(as_of) FROM fit_artifacts WHERE scope = ? AND as_of <= ?",
-                    [scope, as_of],
+                    f"SELECT max(as_of) FROM fit_artifacts WHERE scope = '{scope_lit}'"
+                    f" AND as_of <= '{as_of_str}'"
                 ).fetchone()
 
             if target is None or target[0] is None:
                 return []
             batch_as_of = target[0]
 
+            # Convert datetime to string literal for the second query too
+            batch_str = (
+                batch_as_of.isoformat()
+                if isinstance(batch_as_of, datetime.datetime)
+                else str(batch_as_of)
+            )
             rows = con.execute(
-                """
+                f"""
                 SELECT strategy_name, params_json, weight, scope, as_of, data_hash
                 FROM fit_artifacts
-                WHERE scope = ? AND as_of = ?
-                """,
-                [scope, batch_as_of],
+                WHERE scope = '{scope_lit}' AND as_of = '{batch_str}'
+                """
             ).fetchall()
 
         return [
