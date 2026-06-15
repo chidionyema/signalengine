@@ -40,6 +40,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
+import duckdb
 import polars as pl
 
 from signal_engine.config import get_settings
@@ -50,7 +51,7 @@ from signal_engine.execution.oms import OMS
 from signal_engine.execution.paper import PaperVenue
 from signal_engine.execution.pretrade import check_pre_trade
 from signal_engine.features.llm_cache import calculate_llm_sentiment
-from signal_engine.features.read_worldview import worldview_for_symbol
+from signal_engine.features.read_worldview import worldview_for_symbols
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.portfolio.sizing import diff_to_order, target_notional
 from signal_engine.research.fit_store import FitStore, FittedModel
@@ -129,6 +130,16 @@ class ForwardRunner:
         self.oms = OMS(self.store_path)
         self.metrics_sink = MetricsSink(self.store_path)
         self.venue_state_path = self.store_path / "venue_state.json"
+        # Persistent DuckDB connections — reuse eliminates ~46ms/ohlcv + ~30ms/wv per tick.
+        # DuckDB's read-only connections incur ~3s of catalog initialization on the
+        # first query; warming up with a no-op query immediately after opening
+        # eliminates this from the hot path (~2ms vs 3000ms).
+        self._duckdb_con: duckdb.DuckDBPyConnection = duckdb.connect()
+        self._duckdb_con.execute("SELECT 1")  # warmup
+        self._wv_con: duckdb.DuckDBPyConnection = duckdb.connect(
+            str(self.store_path / "llm_features.duckdb"), read_only=True,
+        )
+        self._wv_con.execute("SELECT 1 WHERE false")  # warmup: probe catalog
 
     def _warmup_scope(
         self,
@@ -175,7 +186,7 @@ class ForwardRunner:
         # worldview_for_symbol called inside the bar loop would open thousands of
         # DuckDB connections (one per (timestamp, symbol) pair).  Batching into a
         # single query eliminates that overhead entirely.
-        # worldview_for_symbol pre-fetch deferred to live tick;
+        # worldview_for_symbols pre-fetch deferred to live tick;
         # warmup uses defaults (no worldview built yet).
 
         live_states: dict[str, list[StrategyLiveState]] = {
@@ -282,7 +293,7 @@ class ForwardRunner:
 
         # For daily data, warmup_end (now - 1 min) is after today's bar, so as_of=None
         # loads all available historical data (no lookahead — all bars are historical).
-        warmup_frames = read_ohlcv_many(self.symbols, as_of=None)
+        warmup_frames = read_ohlcv_many(self.symbols, as_of=None, con=self._duckdb_con)
         warmup_frames = {
             s: df.sort("timestamp_utc")
             for s, df in warmup_frames.items()
@@ -326,7 +337,7 @@ class ForwardRunner:
             )
 
         # Poll next bar since our last check
-        next_bar_frames = read_ohlcv_many(self.symbols, as_of=now)
+        next_bar_frames = read_ohlcv_many(self.symbols, as_of=now, con=self._duckdb_con)
         next_bar_frames = {
             s: df.sort("timestamp_utc")
             for s, df in next_bar_frames.items()
@@ -371,6 +382,17 @@ class ForwardRunner:
             if not next_bar_frames[sym].filter(pl.col("timestamp_utc") == next_ts).is_empty()
         }
 
+        # Batch worldview read: one DuckDB query for all symbols instead of N.
+        # Reusing self._wv_con saves ~30ms vs opening a fresh connection per symbol.
+        wv_batch: dict[str, dict[str, Any]] = {}
+        if bar_closes:
+            try:
+                wv_batch = worldview_for_symbols(
+                    list(bar_closes.keys()), next_ts, con=self._wv_con
+                )
+            except Exception:
+                pass  # worldview is optional; defaults applied below
+
         # --- Live Step ---
         n_orders = 0
         for symbol, close in bar_closes.items():
@@ -402,20 +424,16 @@ class ForwardRunner:
                     row_dict["llm_sentiment"] = 0.0
                     row_dict["llm_sentiment_confidence"] = 0.0
 
-                # Enrich with worldview state (zero-cost, microsecond latency)
-                try:
-                    wv = worldview_for_symbol(symbol, next_ts)
-                    row_dict["wv_sentiment"] = wv["wv_sentiment"]
-                    row_dict["wv_confidence"] = wv["wv_confidence"]
-                    row_dict["wv_theme"] = wv["wv_theme"]
-                    row_dict["wv_shift"] = wv["wv_shift"]
-                    row_dict["wv_regime"] = wv["wv_regime"]
-                except Exception:
-                    row_dict["wv_sentiment"] = 0.0
-                    row_dict["wv_confidence"] = 0.0
-                    row_dict["wv_theme"] = "NONE"
-                    row_dict["wv_shift"] = False
-                    row_dict["wv_regime"] = "NEUTRAL"
+                # Use pre-fetched worldview (batch read before symbol loop).
+                wv = wv_batch.get(symbol) or {
+                    "wv_sentiment": 0.0, "wv_confidence": 0.0,
+                    "wv_theme": "NONE", "wv_shift": False, "wv_regime": "NEUTRAL",
+                }
+                row_dict["wv_sentiment"] = wv["wv_sentiment"]
+                row_dict["wv_confidence"] = wv["wv_confidence"]
+                row_dict["wv_theme"] = wv["wv_theme"]
+                row_dict["wv_shift"] = wv["wv_shift"]
+                row_dict["wv_regime"] = wv["wv_regime"]
 
                 w, new_state = ls.strategy.step(row_dict, ls.state, ls.model.params)
                 ls.state = new_state

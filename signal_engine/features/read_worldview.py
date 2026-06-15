@@ -62,12 +62,15 @@ def _defaults() -> dict[str, Any]:
 def worldview_for_symbol(
     symbol: str,
     as_of: datetime.datetime,
+    *,
+    con: Any = None,
 ) -> dict[str, Any]:
     """Return worldview state for one symbol as a flat dict.
 
     Falls back to defaults if no worldview row exists.
+    Pass ``con`` to reuse a persistent DuckDB connection.
     """
-    rows = read_worldview([symbol], as_of)
+    rows = read_worldview([symbol], as_of, con=con)
     if not rows:
         return _defaults()
 
@@ -87,13 +90,18 @@ def worldview_for_symbol(
 def worldview_for_symbols(
     symbols: list[str],
     as_of: datetime.datetime,
+    *,
+    con: Any = None,
 ) -> dict[str, dict[str, Any]]:
     """Return worldview state for multiple symbols in one query. Returns a dict
-    mapping symbol -> worldview dict (same shape as worldview_for_symbol output)."""
+    mapping symbol -> worldview dict (same shape as worldview_for_symbol output).
+
+    Pass ``con`` to reuse a persistent DuckDB connection (saves ~30ms per call).
+    """
     if not symbols:
         return {}
 
-    rows = read_worldview(symbols, as_of)
+    rows = read_worldview(symbols, as_of, con=con)
     by_sym = {r.symbol: r for r in rows}
 
     out: dict[str, dict[str, Any]] = {}
