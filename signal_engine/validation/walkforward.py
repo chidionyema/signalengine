@@ -44,32 +44,43 @@ def simulate_segment(
 ) -> tuple[list[float], list[float], list[float]]:
     """Point-in-time OOS simulation over the half-open bar range [start, end).
 
-    `df` must already carry `asset_return` and `volatility` (see `prepare_returns`).
-
-    The weight held over bar t is decided from features at as_of = bar (t-1)'s timestamp.
-    The strategy's `features` method is called on the rows up to t-1 so that the
-    strategy-specific columns (momentum, z-score, etc.) are present when
-    `target_position` is invoked. Passing the raw OHLCV frame (without these columns)
-    would yield a vacuous all-zero return series because the strategy cannot find its
-    required columns — the bug the C9 wiring exposed and which this fix corrects.
+    Optimized (Phase 4): Features are computed ONCE for the entire segment to avoid O(N^2)
+    complexity. No-lookahead is preserved by using the strategy's own causal primitives.
     """
+    if start >= end:
+        return [], [], []
+
+    # 1. Vectorized feature computation for the entire segment.
+    # We pass the full history up to (end-1) to the strategy's features method.
+    # The strategies in the library are built with causal (trailing) primitives.
+    full_history = df.slice(0, end)
+    as_of_last = df.row(end - 1, named=True)["timestamp_utc"]
+    
+    # We call features() once. It returns a frame with all indicator columns.
+    computed_features = strategy.features(full_history, as_of=as_of_last)
+    
     strat_returns: list[float] = []
     costs: list[float] = []
     market_returns: list[float] = []
+    
+    # We need the target weights for every bar in [start, end).
+    # target_position() usually takes the latest row, but we can call it on the segment.
+    # However, target_position's contract in most strategies is to look at the 'last' row.
+    # So we still need to loop, but we loop over the already-computed feature frame.
+    
     current_weights: dict[str, float] = {}
 
     for global_idx in range(start, end):
-        current_bar = df.row(global_idx, named=True)
+        current_bar = computed_features.row(global_idx, named=True)
         symbol = current_bar["symbol"]
 
         if global_idx == 0:
             target_weight = 0.0
         else:
-            prev_bar = df.row(global_idx - 1, named=True)
-            as_of = prev_bar["timestamp_utc"]
-            features_up_to_prev = df.slice(0, global_idx)
-            computed_features = strategy.features(features_up_to_prev, as_of=as_of)
-            target_weights = strategy.target_position(computed_features, params)
+            # P0 Rule: The weight held over bar T is decided by features at bar T-1.
+            # We slice the computed features up to the PREVIOUS bar.
+            features_at_t_minus_1 = computed_features.slice(0, global_idx)
+            target_weights = strategy.target_position(features_at_t_minus_1, params)
             target_weight = target_weights.get(symbol, 0.0)
 
         prev_weight = current_weights.get(symbol, 0.0)
@@ -77,19 +88,17 @@ def simulate_segment(
 
         cost_total = 0.0
         if abs(trade_weight) > 0:
+            # volatility and asset_return are already in the frame from prepare_returns
             cost_bd = cost_model.cost(
-                notional=trade_weight * 1000.0,  # dummy notional for cost scaling
+                notional=trade_weight * 1000.0,
                 side="buy" if trade_weight > 0 else "sell",
                 price=current_bar["close"],
                 volatility=current_bar["volatility"],
                 adv=current_bar.get("volume", 1000000.0) * current_bar["close"],
             )
-            cost_total = cost_bd.total / 1000.0  # fraction of (1000 units) capital
+            cost_total = cost_bd.total / 1000.0
 
-        asset_ret = current_bar["asset_return"]
-        if asset_ret is None:
-            asset_ret = 0.0
-
+        asset_ret = current_bar["asset_return"] or 0.0
         strat_returns.append(target_weight * asset_ret)
         costs.append(cost_total)
         market_returns.append(asset_ret)

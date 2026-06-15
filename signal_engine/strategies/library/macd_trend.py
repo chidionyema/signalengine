@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +13,15 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class MACDTrendState:
+    ema_fast: float | None = None
+    ema_slow: float | None = None
+    macd_signal: float | None = None
+
+
 @register("technical")
-class MACDTrend(Strategy):
+class MACDTrend(Strategy[MACDTrendState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="macd_trend",
@@ -62,3 +70,45 @@ class MACDTrend(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> MACDTrendState:
+        return MACDTrendState()
+
+    def step(
+        self, row: dict[str, Any], state: MACDTrendState, params: dict[str, Any]
+    ) -> tuple[float, MACDTrendState]:
+        f = params.get("fast", self.meta.params["fast"])
+        s = params.get("slow", self.meta.params["slow"])
+        sig = params.get("signal", self.meta.params["signal"])
+        close = row["close"]
+
+        alpha_fast = 2 / (f + 1)
+        alpha_slow = 2 / (s + 1)
+        alpha_sig = 2 / (sig + 1)
+
+        if state.ema_fast is None:
+            state.ema_fast = close
+        else:
+            state.ema_fast = (close - state.ema_fast) * alpha_fast + state.ema_fast
+
+        if state.ema_slow is None:
+            state.ema_slow = close
+        else:
+            state.ema_slow = (close - state.ema_slow) * alpha_slow + state.ema_slow
+
+        macd = state.ema_fast - state.ema_slow
+
+        if state.macd_signal is None:
+            state.macd_signal = macd
+        else:
+            state.macd_signal = (macd - state.macd_signal) * alpha_sig + state.macd_signal
+
+        hist = macd - state.macd_signal
+
+        weight = 0.0
+        if hist > 0:
+            weight = 1.0
+        elif hist < 0:
+            weight = -1.0
+
+        return weight, state

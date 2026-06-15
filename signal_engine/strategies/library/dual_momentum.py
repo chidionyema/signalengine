@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class DualMomentumState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class DualMomentum(Strategy):
+class DualMomentum(Strategy[DualMomentumState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="dual_momentum",
@@ -65,3 +72,28 @@ class DualMomentum(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> DualMomentumState:
+        return DualMomentumState()
+
+    def step(
+        self, row: dict[str, Any], state: DualMomentumState, params: dict[str, Any]
+    ) -> tuple[float, DualMomentumState]:
+        a = params.get("lookback_a", self.meta.params["lookback_a"])
+        b = params.get("lookback_b", self.meta.params["lookback_b"])
+        max_lb = max(a, b)
+
+        state.closes.append(row["close"])
+        if len(state.closes) > max_lb + 1:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == max_lb + 1:
+            ma = state.closes[-1] / state.closes[-(a + 1)] - 1.0
+            mb = state.closes[-1] / state.closes[-(b + 1)] - 1.0
+            if ma > 0 and mb > 0:
+                weight = 1.0
+            elif ma < 0 and mb < 0:
+                weight = -1.0
+
+        return weight, state

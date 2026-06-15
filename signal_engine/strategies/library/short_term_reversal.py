@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class ShortTermReversalState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class ShortTermReversal(Strategy):
+class ShortTermReversal(Strategy[ShortTermReversalState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="short_term_reversal",
@@ -57,3 +64,23 @@ class ShortTermReversal(Strategy):
                 weight = max(-1.0, min(1.0, -m * 20.0))
                 targets[row["symbol"]] = weight
         return targets
+
+    def initial_state(self) -> ShortTermReversalState:
+        return ShortTermReversalState()
+
+    def step(
+        self, row: dict[str, Any], state: ShortTermReversalState, params: dict[str, Any]
+    ) -> tuple[float, ShortTermReversalState]:
+        lookback = params.get("lookback", self.meta.params["lookback"])
+        close = row["close"]
+
+        state.closes.append(close)
+        if len(state.closes) > lookback + 1:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == lookback + 1:
+            m = close / state.closes[0] - 1.0
+            weight = max(-1.0, min(1.0, -m * 20.0))
+
+        return weight, state

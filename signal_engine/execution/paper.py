@@ -1,3 +1,5 @@
+import json
+from pathlib import Path
 from typing import Literal
 
 from signal_engine.costs.cost_model import CostModel
@@ -33,6 +35,64 @@ class PaperVenue(ExecutionVenue):
         # Equity curve starts with the initial (cash-only) equity.
         self.equity_history: list[float] = [initial_cash]
         self.peak_equity: float = initial_cash
+
+    def save_state(self, path: Path) -> None:
+        """Persist the current venue state to a JSON file."""
+        state = {
+            "cash": self.cash,
+            "_positions": self._positions,
+            "_qty": self._qty,
+            "_avg_entry": self._avg_entry,
+            "_marks": self._marks,
+            "realised_pnl": self.realised_pnl,
+            "equity_history": self.equity_history,
+            "peak_equity": self.peak_equity,
+            "orders": {
+                k: {
+                    "client_order_id": o.client_order_id,
+                    "symbol": o.symbol,
+                    "side": o.side,
+                    "notional": o.notional,
+                    "status": o.status,
+                    "filled_notional": getattr(o, "filled_notional", 0.0),
+                    "average_fill_price": getattr(o, "average_fill_price", 0.0),
+                    "realised_cost": getattr(o, "realised_cost", 0.0),
+                }
+                for k, o in self.orders.items()
+            }
+        }
+        with path.open("w") as f:
+            json.dump(state, f, indent=2)
+
+    def load_state(self, path: Path) -> None:
+        """Load venue state from a JSON file."""
+        if not path.exists():
+            return
+        with path.open("r") as f:
+            state = json.load(f)
+        
+        self.cash = float(state.get("cash", self.cash))
+        self._positions = state.get("_positions", {})
+        self._qty = state.get("_qty", {})
+        self._avg_entry = state.get("_avg_entry", {})
+        self._marks = state.get("_marks", {})
+        self.realised_pnl = float(state.get("realised_pnl", 0.0))
+        self.equity_history = state.get("equity_history", [self.cash])
+        self.peak_equity = float(state.get("peak_equity", self.cash))
+        
+        self.orders = {}
+        for k, o_data in state.get("orders", {}).items():
+            order = Order(
+                client_order_id=o_data["client_order_id"],
+                symbol=o_data["symbol"],
+                side=o_data["side"],
+                notional=float(o_data["notional"]),
+                status=o_data["status"]
+            )
+            order.filled_notional = float(o_data.get("filled_notional", 0.0))
+            order.average_fill_price = float(o_data.get("average_fill_price", 0.0))
+            order.realised_cost = float(o_data.get("realised_cost", 0.0))
+            self.orders[k] = order
 
     def place_order(
         self,

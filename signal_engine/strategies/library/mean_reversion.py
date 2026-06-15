@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
+import math
 from typing import Any
 
 import polars as pl
@@ -12,8 +15,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class MeanReversionState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class MeanReversion(Strategy):
+class MeanReversion(Strategy[MeanReversionState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="mean_reversion",
@@ -53,3 +61,31 @@ class MeanReversion(Strategy):
                 # Fade: short when stretched up (z>0), long when stretched down (z<0).
                 targets[row["symbol"]] = max(-1.0, min(1.0, -z / (2.0 * entry_z)))
         return targets
+
+    def initial_state(self) -> MeanReversionState:
+        return MeanReversionState()
+
+    def step(
+        self, row: dict[str, Any], state: MeanReversionState, params: dict[str, Any]
+    ) -> tuple[float, MeanReversionState]:
+        window = params.get("window", self.meta.params["window"])
+        entry_z = params.get("entry_z", self.meta.params["entry_z"])
+        close = row["close"]
+
+        state.closes.append(close)
+        if len(state.closes) > window:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == window:
+            mean = sum(state.closes) / window
+            variance = (
+                sum((x - mean) ** 2 for x in state.closes) / (window - 1) if window > 1 else 0
+            )
+            std = math.sqrt(variance)
+            if std > 0:
+                z = (close - mean) / std
+                if abs(z) >= entry_z:
+                    weight = max(-1.0, min(1.0, -z / (2.0 * entry_z)))
+
+        return weight, state

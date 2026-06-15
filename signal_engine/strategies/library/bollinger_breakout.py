@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
+import math
 from typing import Any
 
 import polars as pl
@@ -12,8 +15,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class BollingerBreakoutState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class BollingerBreakout(Strategy):
+class BollingerBreakout(Strategy[BollingerBreakoutState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="bollinger_breakout",
@@ -60,3 +68,33 @@ class BollingerBreakout(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> BollingerBreakoutState:
+        return BollingerBreakoutState()
+
+    def step(
+        self, row: dict[str, Any], state: BollingerBreakoutState, params: dict[str, Any]
+    ) -> tuple[float, BollingerBreakoutState]:
+        window = params.get("window", self.meta.params["window"])
+        threshold = params.get("threshold", self.meta.params["threshold"])
+        close = row["close"]
+        state.closes.append(close)
+        if len(state.closes) > window:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == window:
+            mean = sum(state.closes) / window
+            # Standard deviation typically uses n-1 for sample in pandas/polars default
+            variance = (
+                sum((x - mean) ** 2 for x in state.closes) / (window - 1) if window > 1 else 0
+            )
+            std = math.sqrt(variance)
+            if std > 0:
+                z = (close - mean) / std
+                if z > threshold:
+                    weight = 1.0
+                elif z < -threshold:
+                    weight = -1.0
+
+        return weight, state

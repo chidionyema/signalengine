@@ -143,10 +143,11 @@ def test_latest_as_of_before_any_batch_is_empty(tmp_path) -> None:
 
 def test_has_fit_true_after_save_false_before(tmp_path) -> None:
     store = FitStore(tmp_path / "fits.duckdb")
-    assert store.has_fit(data_hash="abc123") is False
-    store.save([_model(as_of=datetime.datetime(2024, 1, 1), data_hash="abc123")])
-    assert store.has_fit(data_hash="abc123") is True
-    assert store.has_fit(data_hash="other") is False
+    ts = datetime.datetime(2024, 1, 1)
+    assert store.has_fit(data_hash="abc123", as_of=ts) is False
+    store.save([_model(as_of=ts, data_hash="abc123")])
+    assert store.has_fit(data_hash="abc123", as_of=ts) is True
+    assert store.has_fit(data_hash="other", as_of=ts) is False
 
 
 def test_save_empty_is_noop(tmp_path) -> None:

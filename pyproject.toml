@@ -18,10 +18,18 @@ dependencies = [
     "pydantic>=2.7",
     "structlog>=24.1",
     "anthropic>=0.40",
+    "click>=8.4.1",
+    "requests>=2.34.2",
+    "rich>=15.0.0",
+    "streamlit>=1.58.0",
+    "plotly>=6.8.0",
+    "fastapi>=0.137.0",
 ]
 
 [project.scripts]
-signal-engine-run = "signal_engine.scheduler.run_m1:main"
+signal-engine = "signal_engine.cli:cli"
+signal-engine-run = "signal_engine.scheduler.run_m1:run_e2e"
+
 
 [dependency-groups]
 dev = [

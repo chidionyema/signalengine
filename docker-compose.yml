@@ -1,0 +1,180 @@
+# =============================================================================
+# Signal Engine — Docker Compose
+# =============================================================================
+# Services:
+#   daemon  : the incubator — runs run_paper on a schedule (cron-style or APScheduler)
+#   web-ui  : Streamlit dashboard (port 8501)
+#   api     : FastAPI signal endpoint (port 8001)
+#
+# Usage:
+#   # Development (from project root)
+#   cp .env.example .env          # edit with your API keys
+#   docker compose up --build
+#
+#   # Production
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+#   # View logs
+#   docker compose logs -f daemon
+#   docker compose logs -f web-ui
+# =============================================================================
+
+services:
+
+  # --------------------------------------------------------------------------
+  # daemon — the incubator loop
+  # --------------------------------------------------------------------------
+  daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime
+    image: ghcr.io/your-org/signal-engine:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+
+    # Named volume for DuckDB files — persists across restarts and image rebuilds.
+    volumes:
+      - signal_engine_store:/app/data_store
+
+    # Environment variables from .env (see .env.example for required keys).
+    env_file:
+      - path: .env
+        required: false
+
+    environment:
+      # Execution mode: internal_sim (default, paper only) | testnet | live
+      - EXECUTION_MODE=${EXECUTION_MODE:-internal_sim}
+      # Cloud sync: set to 1 to enable hourly S3 snapshots + restore on startup
+      - CLOUD_SYNC_ENABLED=${CLOUD_SYNC_ENABLED:-0}
+      - AWS_BUCKET=${AWS_BUCKET:-}
+      - AWS_ENDPOINT_URL=${AWS_ENDPOINT_URL:-}
+      - AWS_ACCESS_KEY_ID=${AWS_ACCESS_KEY_ID:-}
+      - AWS_SECRET_ACCESS_KEY=${AWS_SECRET_ACCESS_KEY:-}
+      # LLM API key (required only if LLM features are enabled in config.yaml)
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      # Alerting
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - SLACK_WEBHOOK_URL=${SLACK_WEBHOOK_URL:-}
+      # Python
+      - PYTHONDONTWRITEBYTECODE=1
+      - PYTHONUNBUFFERED=1
+
+    # Healthcheck: curl the FastAPI health endpoint every hour.
+    # If 3 consecutive checks fail (3h of silence) the container is considered unhealthy.
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://localhost:8001/health"]
+      interval: 1h
+      timeout: 30s
+      retries: 3
+      start_period: 5m
+
+    # Cron-style schedule: the daemon script wakes up daily to run the batch.
+    # In production swap this for APScheduler or an external cron job.
+    command: >
+      sh -c '
+        echo "Signal Engine daemon started at $(date -u)";
+        while true; do
+          python -m signal_engine.scheduler.run_paper;
+          echo "Run complete. Sleeping 24h until next scheduled run at $(date -u -d '+24 hours')";
+          sleep 86400;
+        done
+      '
+
+    networks:
+      - signal-engine
+
+    # Only expose the FastAPI port on the internal network, not to the host.
+    expose:
+      - "8001"   # FastAPI health / API port (internal)
+
+  # --------------------------------------------------------------------------
+  # web-ui — Streamlit dashboard
+  # --------------------------------------------------------------------------
+  web-ui:
+    image: python:3.12-slim-bookworm
+    restart: unless-stopped
+
+    working_dir: /app
+    command: >
+      bash -c '
+        pip install --no-cache-dir streamlit plotly pandas &&
+        streamlit run dashboard/app.py
+          --server.port 8501
+          --server.address 0.0.0.0
+          --browser.gatherUsageStats false
+          --server.headless true
+      '
+
+    # Expose to the host machine (not password-protected — add auth in front of it)
+    ports:
+      - "8501:8501"
+
+    volumes:
+      # Mount the data store read-only so the dashboard can read .duckdb files
+      # without the daemon being interrupted.
+      - signal_engine_store:/app/data_store:ro
+      - ./dashboard:/app/dashboard:ro
+      - ./signal_engine:/app/signal_engine:ro
+      - ./config.yaml:/app/config.yaml:ro
+
+    environment:
+      - STREAMLIT_SERVER_PORT=8501
+      - STREAMLIT_CACHE_TTL=300
+
+    depends_on:
+      daemon:
+        condition: service_healthy
+
+    networks:
+      - signal-engine
+
+  # --------------------------------------------------------------------------
+  # api — FastAPI signal endpoint (Phase 5)
+  # --------------------------------------------------------------------------
+  api:
+    image: python:3.12-slim-bookworm
+    restart: unless-stopped
+
+    working_dir: /app
+    command: >
+      bash -c '
+        pip install --no-cache-dir fastapi uvicorn &&
+        uvicorn api.app:app
+          --host 0.0.0.0
+          --port 8001
+          --workers 1
+      '
+
+    ports:
+      - "8001:8001"
+
+    volumes:
+      - signal_engine_store:/app/data_store:ro
+      - ./api:/app/api:ro
+      - ./signal_engine:/app/signal_engine:ro
+      - ./config.yaml:/app/config.yaml:ro
+
+    environment:
+      - PYTHONUNBUFFERED=1
+
+    depends_on:
+      daemon:
+        condition: service_healthy
+
+    networks:
+      - signal-engine
+
+# =============================================================================
+# Named volumes
+# =============================================================================
+volumes:
+  signal_engine_store:
+    driver: local
+
+# =============================================================================
+# Networks
+# =============================================================================
+networks:
+  signal-engine:
+    driver: bridge

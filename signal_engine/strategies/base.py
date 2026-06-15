@@ -1,5 +1,5 @@
 import datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Any, Protocol, TypeVar, runtime_checkable
 
 import polars as pl
 from pydantic import BaseModel, model_validator
@@ -20,8 +20,11 @@ class StrategyMeta(BaseModel):
         return self
 
 
+StateT = TypeVar("StateT")
+
+
 @runtime_checkable
-class Strategy(Protocol):
+class Strategy(Protocol[StateT]):
     meta: StrategyMeta
 
     def features(self, data: pl.DataFrame, as_of: datetime.datetime) -> pl.DataFrame:
@@ -32,5 +35,19 @@ class Strategy(Protocol):
         """
         Calculate target weights.
         Returns a dictionary mapping instrument symbol to weight in [-1, 1].
+        """
+        ...
+
+    def initial_state(self) -> StateT:
+        """Return the empty starting state for this strategy."""
+        ...
+
+    def step(
+        self, row: dict[str, Any], state: StateT, params: dict[str, Any]
+    ) -> tuple[float, StateT]:
+        """
+        Process a single OHLCV/feature row, update state, and return the new target position.
+        `row` contains scalars (e.g., {'close': 100.5, 'llm_sentiment': 0.8}).
+        Returns a tuple of (target_weight, new_state).
         """
         ...

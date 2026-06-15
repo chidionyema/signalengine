@@ -90,6 +90,7 @@ class LLMConfig(BaseModel):
     cache: bool = True
     cache_path: str = "llm_features.duckdb"  # NEW (C10): DuckDB file for cached LLM features.
     model: str | None = None  # NEW (C10): default Anthropic model id; None => feature disabled.
+    staleness_hours: int = 6  # NEW (Tier 1): Don't re-query for the same symbol within N hours.
     spend_budget: SpendBudget
 
 
@@ -110,6 +111,62 @@ class ObsConfig(BaseModel):
     alerts: dict = Field(default_factory=dict)
 
 
+class PromotionConfig(BaseModel):
+    """Config-driven promotion criteria for the live nightly promotion gate (Phase 3).
+
+    A strategy advances from ``candidate`` / ``backtest_validated`` to ``live_signal``
+    (automated real-money routing) only when ALL criteria are simultaneously satisfied.
+    Criteria are pessimistic defaults — tightening them is a conscious operator decision.
+    """
+
+    # --- Evidence thresholds ---
+    min_live_days: int = Field(
+        default=30,
+        ge=7,
+        description="Minimum calendar days of live paper trading before promotion is even "
+                    "considered. Short runs (<30d) are dominated by luck, not skill.",
+    )
+    min_rolling_sharpe: float = Field(
+        default=1.2,
+        ge=0.0,
+        description="Minimum rolling Sharpe ratio over the paper-forward period. "
+                    "A DSR ≥ 1.2 is the signal-to-noise threshold for automated capital.",
+    )
+    max_drawdown: float = Field(
+        default=0.15,
+        ge=0.0,
+        le=1.0,
+        description="Hard drawdown ceiling. If max paper-forward DD breaches this, "
+                    "the strategy is retired regardless of Sharpe.",
+    )
+    drift_limit: float = Field(
+        default=0.10,
+        ge=0.0,
+        le=1.0,
+        description="Maximum allowed |1 - tracking_ratio|. Realised paper P&L must be "
+                    "within this fraction of the backtest expectation, or the strategy is "
+                    "retired (overfit detected).",
+    )
+    slippage_tolerance: float = Field(
+        default=0.15,
+        ge=0.0,
+        description="Realised slippage must be within this fraction of the cost model's "
+                    "prediction, or the strategy is flagged for calibration review.",
+    )
+    # --- Behaviour ---
+    nightly_cadence_sec: int = Field(
+        default=86400,
+        ge=3600,
+        description="Minimum elapsed seconds between promotion gate runs. "
+                    "86400 = once per day.",
+    )
+    dry_run: bool = Field(
+        default=True,
+        description="If True, the promotion gate logs its decision but does NOT write "
+                    "state transitions. Set to False only after the dry-run is verified.",
+    )
+
+
 class Settings(BaseModel):
     universe: UniverseConfig
     data: DataConfig
@@ -121,6 +178,7 @@ class Settings(BaseModel):
     execution: ExecutionConfig = ExecutionConfig()  # NEW (M7)
     ramp: CapitalRampConfig = CapitalRampConfig()  # NEW (M7)
     obs: ObsConfig
+    promotion: PromotionConfig = PromotionConfig()  # NEW (Phase 3)
 
     @property
     def repo_root(self) -> Path:

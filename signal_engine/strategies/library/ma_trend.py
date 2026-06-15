@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class MATrendState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class MovingAverageTrend(Strategy):
+class MovingAverageTrend(Strategy[MATrendState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="ma_trend",
@@ -55,3 +62,32 @@ class MovingAverageTrend(Strategy):
             else:
                 targets[row["symbol"]] = 1.0 if spread > 0 else -1.0 if spread < 0 else 0.0
         return targets
+
+    def initial_state(self) -> MATrendState:
+        return MATrendState()
+
+    def step(
+        self, row: dict[str, Any], state: MATrendState, params: dict[str, Any]
+    ) -> tuple[float, MATrendState]:
+        f = params.get("fast", self.meta.params["fast"])
+        s = params.get("slow", self.meta.params["slow"])
+        max_lb = max(f, s)
+
+        if f >= s:
+            return 0.0, state
+
+        state.closes.append(row["close"])
+        if len(state.closes) > max_lb:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == max_lb:
+            fast_ma = sum(list(state.closes)[-f:]) / f
+            slow_ma = sum(list(state.closes)[-s:]) / s
+            spread = (fast_ma - slow_ma) / state.closes[-1]
+            if spread > 0:
+                weight = 1.0
+            elif spread < 0:
+                weight = -1.0
+
+        return weight, state

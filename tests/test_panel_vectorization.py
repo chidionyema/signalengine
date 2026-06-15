@@ -167,7 +167,7 @@ def test_scope_weights_equals_per_symbol_loop() -> None:
         test_bars=5,
         max_leverage=2.0,
     )
-    panel = _scope_weights(**common)  # type: ignore[arg-type]
+    panel, _ = _scope_weights(**common)
     ref = _reference_per_symbol(**common)  # type: ignore[arg-type]
 
     assert set(panel) == set(ref) and panel, "scope coverage / non-empty mismatch"
@@ -220,7 +220,7 @@ def test_scope_weights_excludes_short_history_symbols() -> None:
             data_hash="h",
         )
     ]
-    weights = _scope_weights(
+    weights, _ = _scope_weights(
         scope_frames=frames,
         ts=datetime.datetime(2021, 6, 1),
         models=models,

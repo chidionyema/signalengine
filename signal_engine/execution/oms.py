@@ -13,11 +13,10 @@ import datetime
 from pathlib import Path
 from typing import Literal
 
-import duckdb
-
 from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.pretrade import check_pre_trade
 from signal_engine.execution.venue import ExecutionVenue, Order
+from signal_engine.obs._dbio import write_with_retry
 
 _LEDGER_SCHEMA = """
 CREATE TABLE IF NOT EXISTS oms_ledger (
@@ -39,8 +38,7 @@ class OMS:
     def __init__(self, store_path: Path):
         store_path.mkdir(parents=True, exist_ok=True)
         self._db = store_path / "oms.duckdb"
-        with duckdb.connect(str(self._db)) as con:
-            con.execute(_LEDGER_SCHEMA)
+        write_with_retry(self._db, lambda con: con.execute(_LEDGER_SCHEMA))
 
     def submit(
         self,
@@ -66,13 +64,15 @@ class OMS:
         ever contacted; a rejected order is persisted (status="rejected") and returned without
         placing. When `kill_switch` is None, no pre-trade gate runs.
         """
-        with duckdb.connect(str(self._db)) as con:
-            row = con.execute(
+        row = write_with_retry(
+            self._db,
+            lambda con: con.execute(
                 "SELECT status, notional FROM oms_ledger WHERE client_order_id = ?",
                 [client_order_id],
-            ).fetchone()
-            if row is not None:
-                return venue.place_order(client_order_id, symbol, side, float(row[1]))
+            ).fetchone(),
+        )
+        if row is not None:
+            return venue.place_order(client_order_id, symbol, side, float(row[1]))
 
         if kill_switch is not None:
             rejected = check_pre_trade(
@@ -144,8 +144,9 @@ class OMS:
         attempts: int,
         last_error: str,
     ) -> None:
-        with duckdb.connect(str(self._db)) as con:
-            con.execute(
+        write_with_retry(
+            self._db,
+            lambda con: con.execute(
                 """
                 INSERT INTO oms_ledger VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT (client_order_id) DO UPDATE SET
@@ -160,4 +161,5 @@ class OMS:
                     symbol, side, float(notional), order.status, order.status,
                     attempts, last_error or "",
                 ],
-            )
+            ),
+        )

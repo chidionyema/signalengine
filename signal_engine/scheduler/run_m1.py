@@ -329,6 +329,15 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
         paper_returns.append(strat_ret)
         current_weights[symbol] = target_weight
 
+        # (Phase 2) Record equity for the Leaderboard dashboard.
+        # The equity at this step is the venue's marked equity after the bar's fills.
+        bar_equity = float(paper_venue.account()["equity"])
+        bar_ts = cast(datetime.datetime, current_bar["timestamp_utc"])
+        metrics_sink.record(
+            run_id, bar_ts, "equity", bar_equity,
+            strategy=strategy.meta.name, instrument=symbol,
+        )
+
     # We need the final target weight to emit the signal
     final_target_weights = strategy.target_position(df_features, best_result.params)
     target_weight = final_target_weights.get(symbol, 0.0)

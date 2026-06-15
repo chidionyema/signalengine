@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,14 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class DonchianPositionState:
+    highs: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+    lows: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class DonchianPosition(Strategy):
+class DonchianPosition(Strategy[DonchianPositionState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="donchian_position",
@@ -62,3 +70,28 @@ class DonchianPosition(Strategy):
                 weight = 2.0 * (close - low) / (high - low) - 1.0
                 targets[row["symbol"]] = max(-1.0, min(1.0, weight))
         return targets
+
+    def initial_state(self) -> DonchianPositionState:
+        return DonchianPositionState()
+
+    def step(
+        self, row: dict[str, Any], state: DonchianPositionState, params: dict[str, Any]
+    ) -> tuple[float, DonchianPositionState]:
+        window = params.get("window", self.meta.params["window"])
+        close, high, low = row["close"], row["high"], row["low"]
+
+        weight = 0.0
+        if len(state.highs) == window:
+            donchian_high = max(state.highs)
+            donchian_low = min(state.lows)
+            if donchian_high > donchian_low:
+                weight = 2.0 * (close - donchian_low) / (donchian_high - donchian_low) - 1.0
+                weight = max(-1.0, min(1.0, weight))
+
+        state.highs.append(high)
+        state.lows.append(low)
+        if len(state.highs) > window:
+            state.highs.popleft()
+            state.lows.popleft()
+
+        return weight, state

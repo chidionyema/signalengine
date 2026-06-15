@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,14 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class ATRChannelState:
+    prior_close: float | None = None
+    trs: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class ATRChannel(Strategy):
+class ATRChannel(Strategy[ATRChannelState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="atr_channel",
@@ -75,3 +83,33 @@ class ATRChannel(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> ATRChannelState:
+        return ATRChannelState()
+
+    def step(
+        self, row: dict[str, Any], state: ATRChannelState, params: dict[str, Any]
+    ) -> tuple[float, ATRChannelState]:
+        window = params.get("window", self.meta.params["window"])
+        m = params.get("m", self.meta.params["m"])
+        close = row["close"]
+        high = row["high"]
+        low = row["low"]
+
+        weight = 0.0
+        if state.prior_close is not None:
+            tr = max(high - low, abs(high - state.prior_close), abs(low - state.prior_close))
+            state.trs.append(tr)
+            if len(state.trs) > window:
+                state.trs.popleft()
+
+            if len(state.trs) == window:
+                atr = sum(state.trs) / window
+                band = m * atr
+                if close > state.prior_close + band:
+                    weight = 1.0
+                elif close < state.prior_close - band:
+                    weight = -1.0
+
+        state.prior_close = close
+        return weight, state

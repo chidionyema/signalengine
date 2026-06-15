@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class MASlopeState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class MASlope(Strategy):
+class MASlope(Strategy[MASlopeState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="ma_slope",
@@ -63,3 +70,32 @@ class MASlope(Strategy):
             else:
                 targets[row["symbol"]] = -1.0
         return targets
+
+    def initial_state(self) -> MASlopeState:
+        return MASlopeState()
+
+    def step(
+        self, row: dict[str, Any], state: MASlopeState, params: dict[str, Any]
+    ) -> tuple[float, MASlopeState]:
+        f = params.get("fast", self.meta.params["fast"])
+        s = params.get("slow", self.meta.params["slow"])
+        deadband = params.get("deadband", self.meta.params["deadband"])
+        max_lb = max(f, s)
+
+        state.closes.append(row["close"])
+        if len(state.closes) > max_lb:
+            state.closes.popleft()
+
+        weight = 0.0
+        if len(state.closes) == max_lb:
+            fast_ma = sum(list(state.closes)[-f:]) / f
+            slow_ma = sum(list(state.closes)[-s:]) / s
+            spread = (fast_ma - slow_ma) / state.closes[-1]
+            if abs(spread) <= deadband:
+                weight = 0.0
+            elif spread > 0:
+                weight = 1.0
+            else:
+                weight = -1.0
+
+        return weight, state

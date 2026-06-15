@@ -138,7 +138,7 @@ def test_fit_pooled_store_skips_refit(tmp_path, serial_models, serial_universe):
     first = serial_models
     assert first, "serial pooled fit produced no models"
     store.save(first)
-    assert store.has_fit(data_hash=fit_data_hash(frames))
+    assert store.has_fit(data_hash=fit_data_hash(frames), as_of=_AS_OF)
 
     # Re-fit with identical inputs => identical data_hash => has_fit True => stored batch returned
     # WITHOUT recomputing. Use a later as_of to prove the returned batch is the STORED one (carrying

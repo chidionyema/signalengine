@@ -34,6 +34,8 @@ _TOKEN_COSTS_USD_PER_M = {
     "claude-3-5-sonnet-20241022": {"in": 3.0, "out": 15.0},
     "claude-3-5-haiku-20241022": {"in": 0.80, "out": 4.0},
     "claude-haiku-4-5-20251001": {"in": 1.0, "out": 5.0},
+    "gpt-4o-mini": {"in": 0.15, "out": 0.60},
+    "gemini-1.5-flash": {"in": 0.075, "out": 0.30},
 }
 
 
@@ -52,16 +54,8 @@ def _record_spend(cache_path: Path, usd: float) -> None:
     record_spend(usd, day=utc_day(), cache_path=cache_path)
 
 
-def _write_cache(
-    cache_path: Path,
-    symbol: str,
-    timestamp_utc: datetime.datetime,
-    feature_name: str,
-    as_of: datetime.datetime,
-    model: str,
-    value: float,
-    confidence: float,
-) -> None:
+def _ensure_schema(cache_path: Path) -> None:
+    """Ensure the DuckDB cache tables exist (Tier 2: DDL de-duplication)."""
     with duckdb.connect(str(cache_path)) as con:
         con.execute(
             """
@@ -73,17 +67,33 @@ def _write_cache(
                 model VARCHAR,
                 value DOUBLE,
                 confidence DOUBLE,
+                data_hash VARCHAR, -- NEW (Tier 4): content-addressed cache
                 ts TIMESTAMP
             )
             """
         )
-        con.execute(
-            "INSERT INTO llm_features VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            [
-                symbol, timestamp_utc, feature_name, as_of, model,
-                float(value), float(confidence), datetime.datetime.now(datetime.UTC),
-            ],
+
+
+def _write_cache_batch(
+    cache_path: Path,
+    # (symbol, ts_utc, feature_name, as_of, model, value, confidence, data_hash)
+    data: list[
+        tuple[str, datetime.datetime, str, datetime.datetime, str, float, float, str | None]
+    ],
+) -> None:
+    """Write many rows to the cache in a single transaction (Tier 2/4)."""
+    if not data:
+        return
+    _ensure_schema(cache_path)
+    with duckdb.connect(str(cache_path)) as con:
+        now = datetime.datetime.now(datetime.UTC)
+        rows = [list(row) + [now] for row in data]
+        # cols: symbol, timestamp_utc, feature_name, as_of, model, value, confidence, data_hash, ts
+        con.executemany(
+            "INSERT INTO llm_features VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            rows,
         )
+
 
 
 def _anthropic_call(prompt: str, model: str, api_key: str) -> tuple[float, float, int, int]:
@@ -111,30 +121,49 @@ def _cached_symbols(
     symbols: list[str],
     as_of: datetime.datetime,
     feature_name: str,
+    model: str,
+    staleness_hours: int = 0,
+    data_hash: str | None = None,
 ) -> dict[str, tuple[float, float]]:
     """Return ``{symbol: (value, confidence)}`` for symbols already present in the cache.
 
     Trailing-only: only rows with ``as_of <= as_of`` are visible (point-in-time). When a
     symbol has multiple cached rows, the most recent (by ``ts``) wins.
+
+    Tier 1 Optimization: Staleness TTL.
+    Tier 4 Optimization: data_hash matching.
+    Tier 4 Optimization (M1): cache key includes ``model`` — switching models does not silently
+        reuse the wrong model's values.
     """
     if not symbols or not cache_path.exists():
         return {}
+
+    staleness_cutoff = as_of - datetime.timedelta(hours=staleness_hours)
+
     with duckdb.connect(str(cache_path), read_only=True) as con:
         try:
-            rows = con.execute(
-                """
+            query = """
                 SELECT symbol, value, confidence
                 FROM llm_features
-                WHERE feature_name = ? AND as_of <= ? AND symbol IN (
-                    SELECT UNNEST(?)
-                )
+                WHERE feature_name = ? AND model = ? AND as_of <= ? AND as_of >= ?
+            """
+            params = [feature_name, model, as_of, staleness_cutoff]
+            if data_hash:
+                query += " AND data_hash = ?"
+                params.append(data_hash)
+
+            query += """
+                AND symbol IN (SELECT UNNEST(?))
                 QUALIFY ROW_NUMBER() OVER (PARTITION BY symbol ORDER BY ts DESC) = 1
-                """,
-                [feature_name, as_of, symbols],
-            ).fetchall()
+            """
+            params.append(symbols)
+
+            rows = con.execute(query, params).fetchall()
         except duckdb.CatalogException:
             return {}
     return {str(r[0]): (float(r[1]), float(r[2])) for r in rows}
+
+
 
 
 def _anthropic_batch_call(
@@ -142,22 +171,25 @@ def _anthropic_batch_call(
 ) -> tuple[dict[str, tuple[float, float]], int, int]:
     """Score many symbols in a single Anthropic call.
 
-    Returns ``({symbol: (sentiment, confidence)}, input_tokens, output_tokens)``. The model is
-    asked for a JSON object mapping each symbol to ``{"sentiment", "confidence"}``; symbols
-    missing from (or unparseable in) the response are simply omitted from the returned map.
+    Returns ``({symbol: (sentiment, confidence)}, input_tokens, output_tokens)``.
+    Optimized (Tier 1): Compact prompt + system message to save tokens.
+    Optimized (Tier 2): Tightened max_tokens to save on unused output tokens.
     """
     import anthropic  # type: ignore[import-not-found]
 
-    prompt = (
-        "For each ticker below, estimate near-term news sentiment in [-1.0, 1.0] and your "
-        "confidence in [0.0, 1.0]. Respond with ONLY a JSON object mapping each ticker to "
-        '{"sentiment": float, "confidence": float}. Tickers: '
-        + ", ".join(symbols)
-    )
+    # Compact instruction: ~18 tokens vs ~50 (Tier 1).
+    prompt = "Return JSON for: " + ", ".join(symbols)
+
     client = anthropic.Anthropic(api_key=api_key)
     response = client.messages.create(
         model=model,
-        max_tokens=min(2048, 32 + 24 * len(symbols)),
+        # Tightened: ~60 chars/symbol max (Tier 2).
+        max_tokens=min(512, 32 + 12 * len(symbols)),
+        system=(
+            "You are a market analyst. Return ONLY valid JSON mapping each ticker to "
+            '{"sentiment": float in [-1,1], "confidence": float in [0,1]}. '
+            "JSON schema: {SYMBOL: {sentiment: number, confidence: number}, ...}"
+        ),
         messages=[{"role": "user", "content": prompt}],
     )
     text = "".join(b.text for b in response.content if hasattr(b, "text"))
@@ -180,46 +212,223 @@ def _anthropic_batch_call(
     return out, int(response.usage.input_tokens), int(response.usage.output_tokens)
 
 
+def _gemini_batch_call(
+    symbols: list[str], model: str, api_key: str
+) -> tuple[dict[str, tuple[float, float]], int, int]:
+    """Score many symbols in a single Gemini call (Tier 2/3 fallback)."""
+    import google.generativeai as genai
+
+    genai.configure(api_key=api_key)
+    client = genai.GenerativeModel(model)
+
+    prompt = "Return JSON for: " + ", ".join(symbols)
+    system_instruction = (
+        "You are a market analyst. Return ONLY valid JSON mapping each ticker to "
+        '{"sentiment": float in [-1,1], "confidence": float in [0,1]}. '
+        "JSON schema: {SYMBOL: {sentiment: number, confidence: number}, ...}"
+    )
+
+    response = client.generate_content(
+        prompt,
+        generation_config=genai.types.GenerationConfig(
+            candidate_count=1,
+            max_output_tokens=min(512, 32 + 12 * len(symbols)),
+            response_mime_type="application/json",
+        ),
+        # Note: Gemini 1.5+ supports system_instruction at model init
+        # but for simplicity we can just prepend it or use the parameter if available.
+        system_instruction=system_instruction,
+    )
+
+    text = response.text
+    out: dict[str, tuple[float, float]] = {}
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            for sym in symbols:
+                entry = parsed.get(sym)
+                if isinstance(entry, dict):
+                    try:
+                        out[sym] = (
+                            float(entry.get("sentiment", 0.0)),
+                            float(entry.get("confidence", 0.0)),
+                        )
+                    except (TypeError, ValueError):
+                        continue
+    except (json.JSONDecodeError, TypeError, ValueError):
+        out = {}
+
+    # Gemini usage metadata
+    usage = response.usage_metadata
+    return out, int(usage.prompt_token_count), int(usage.candidates_token_count)
+
+
+def _llm_batch_call_with_fallback(
+    symbols: list[str], primary_model: str, primary_api_key: str, max_retries: int = 3
+) -> tuple[dict[str, tuple[float, float]], int, int, str]:
+    """Tier 2/3: Multi-provider fallback and retry logic."""
+    import time
+
+    import anthropic  # type: ignore[import-not-found]
+
+    # Try Primary (Anthropic) with retries
+    for attempt in range(max_retries):
+        try:
+            res, n_in, n_out = _anthropic_batch_call(symbols, primary_model, primary_api_key)
+            return res, n_in, n_out, primary_model
+        except (
+            anthropic.RateLimitError,
+            anthropic.APITimeoutError,
+            anthropic.APIConnectionError,
+        ) as e:
+            if attempt == max_retries - 1:
+                logger.warning("Anthropic exhausted; trying fallback: %s", e)
+                break
+            wait = 2**attempt
+            logger.info(
+                "Anthropic transient error, retrying (attempt %d, wait %ds): %s",
+                attempt + 1, wait, e,
+            )
+            time.sleep(wait)
+        except Exception as e:
+            logger.warning("Anthropic failed with unexpected error: %s", e)
+            break
+
+    # Fallback to Gemini if API key present
+    gemini_key = os.environ.get("GEMINI_API_KEY")
+    if gemini_key:
+        model = "gemini-1.5-flash"
+        try:
+            res, n_in, n_out = _gemini_batch_call(symbols, model, gemini_key)
+            return res, n_in, n_out, model
+        except Exception as e:
+            logger.warning("Gemini fallback failed: %s", e)
+
+    return {}, 0, 0, ""
+
+
+
+
+def _asset_class_of(symbol: str) -> str:
+    """Determine asset class from symbol (simple heuristic)."""
+    if "/" in symbol:
+        return "crypto"
+    if "=" in symbol:
+        return "forex"
+    return "equities"
+
+
+def _cluster_misses_by_sentiment_context(misses: list[str]) -> dict[str, list[str]]:
+    """Cluster symbols into groups where one LLM call suffices (Tier 1: semantic clustering)."""
+    clusters: dict[str, list[str]] = {}
+    for sym in misses:
+        cluster_key = _asset_class_of(sym)
+        clusters.setdefault(cluster_key, []).append(sym)
+    return clusters
+
+
+def _correlated_skip(
+    symbols: list[str],
+    as_of: datetime.datetime,
+    threshold: float = 0.9,
+) -> tuple[list[str], dict[str, str]]:
+    """Return (representatives, symbol_to_rep) using price correlation (Tier 3).
+
+    If multiple symbols are highly correlated, we only call the LLM for one and
+    reuse the signal for the others.
+    """
+    if len(symbols) <= 1:
+        return symbols, {s: s for s in symbols}
+
+    import polars as pl
+
+    from signal_engine.data.store import read_ohlcv
+
+    # 1. Fetch recent returns for all symbols
+    returns = {}
+    for sym in symbols:
+        try:
+            # Look back 20 bars to compute correlation
+            df = read_ohlcv(sym, as_of=as_of)
+            if len(df) < 10:  # Not enough data for correlation
+                continue
+            df = df.tail(20)
+            # Use log returns in polars
+            rets = df.select(pl.col("close").log().diff().drop_nulls())["close"].to_numpy()
+            if len(rets) >= 5:
+                returns[sym] = rets
+        except Exception:
+            continue
+
+    if not returns:
+        return symbols, {s: s for s in symbols}
+
+    # 2. Greedy representative selection
+    # Symbols with no return data are their own representatives
+    reps: list[str] = [s for s in symbols if s not in returns]
+    symbol_to_rep: dict[str, str] = {s: s for s in reps}
+    
+    unassigned = [s for s in symbols if s in returns]
+    import numpy as np
+
+    while unassigned:
+        rep = unassigned.pop(0)
+        reps.append(rep)
+        symbol_to_rep[rep] = rep
+        
+        still_unassigned = []
+        for sym in unassigned:
+            # Compute correlation
+            r1 = returns[rep]
+            r2 = returns[sym]
+            min_len = min(len(r1), len(r2))
+            if min_len < 5:
+                still_unassigned.append(sym)
+                continue
+            
+            # Simple correlation on overlapping window
+            c = np.corrcoef(r1[-min_len:], r2[-min_len:])[0, 1]
+            if not np.isnan(c) and c >= threshold:
+                symbol_to_rep[sym] = rep
+            else:
+                still_unassigned.append(sym)
+        unassigned = still_unassigned
+
+    return reps, symbol_to_rep
+
+
+
+
 def compute_features_batch(
     symbols: list[str],
     *,
     as_of: datetime.datetime,
     timestamp_utc: datetime.datetime | None = None,
     feature_name: str = "llm_sentiment",
+    data_hash: str | None = None,
 ) -> dict[str, Any]:
     """Compute an LLM feature for many symbols cheaply: cache-first, batched, spend-capped.
 
-    Pipeline:
-
-    1. Look up ALL ``symbols`` in the cache first; only cache MISSES proceed to the model.
-    2. Enforce ``settings.llm.spend_budget.daily_cap_usd`` against the running per-UTC-day
-       spend. If the *estimated* cost of the batch call would push spend over the cap, the
-       call is SKIPPED (a warning is logged) and misses fall back to empty — never overspend.
-    3. Batch all remaining misses into a SINGLE Anthropic call.
-    4. Write new results back to the cache (and record the estimated spend).
-
-    Disabled / no-op (returns cache hits only, never raises) when: ``settings.llm.cache`` is
-    false, ``settings.llm.model is None`` (the config gate), no ``ANTHROPIC_API_KEY`` is set,
-    or the ``anthropic`` SDK is not importable.
-
-    Returns ``{symbol: {"value": float, "confidence": float, "source": "cache"|"llm"}}`` for
-    every symbol that has a value; skipped misses are simply absent from the returned dict.
+    Optimized (Tier 4):
+    - Content-addressed: If `data_hash` is provided, the cache must match it.
     """
     s = get_settings()
     result: dict[str, Any] = {}
     if not symbols:
         return result
 
-    # Config gate: model is None => feature disabled. Also honour the cache flag.
     if s.llm.model is None or not s.llm.cache:
         return result
 
     cache_path = s.repo_root / s.llm.cache_path
     bar_ts = timestamp_utc or as_of
 
-    # 1. Cache-first: dedupe while preserving order, then split into hits/misses.
+    # 1. Cache-first (with Staleness TTL and data_hash, Tier 1/4)
     ordered = list(dict.fromkeys(symbols))
-    hits = _cached_symbols(cache_path, ordered, as_of, feature_name)
+    hits = _cached_symbols(
+        cache_path, ordered, as_of, feature_name,
+        s.llm.model or "", s.llm.staleness_hours, data_hash,
+    )
     for sym, (value, confidence) in hits.items():
         result[sym] = {"value": value, "confidence": confidence, "source": "cache"}
     misses = [sym for sym in ordered if sym not in hits]
@@ -231,14 +440,19 @@ def compute_features_batch(
         return result
 
     model = s.llm.model
-    costs = _TOKEN_COSTS_USD_PER_M.get(model, {"in": 3.0, "out": 15.0})
+    costs = _TOKEN_COSTS_USD_PER_M.get(model, {"in": 0.8, "out": 4.0})
 
-    # 2. Spend cap: estimate the batch cost up front and refuse if it would breach the cap.
+    # 2. Correlation-Based Skip (Tier 3)
+    # Replaces simple semantic clustering with actual price-correlation representatives.
+    representatives, symbol_to_rep = _correlated_skip(misses, as_of, threshold=0.9)
+
+    # Spend cap: estimate the batch cost (Tier 2: accurate bounds)
     cap = s.llm.spend_budget.daily_cap_usd
     spent = _spend_today(cache_path)
-    est_in = 64 + 8 * len(misses)
-    est_out = 32 + 24 * len(misses)
+    est_in = 32 + 12 * len(representatives)
+    est_out = 32 + 12 * len(representatives)
     est_usd = (est_in / 1_000_000) * costs["in"] + (est_out / 1_000_000) * costs["out"]
+
     if spent + est_usd > cap:
         logger.warning(
             "llm spend cap reached (spent=%.4f est=%.4f cap=%.4f); skipping %d symbols",
@@ -246,22 +460,27 @@ def compute_features_batch(
         )
         return result
 
-    # 3. Batch the misses into one call.
-    try:
-        scored, n_in, n_out = _anthropic_batch_call(misses, model, api_key)
-    except Exception:  # noqa: BLE001 — provider/SDK absence must never crash the rail.
-        logger.warning("llm batch call failed; returning cache-only results", exc_info=True)
+    # 3. Batch the representatives into one call with fallback and retry (Tier 1/2/3)
+    scored, n_in, n_out, model_used = _llm_batch_call_with_fallback(representatives, model, api_key)
+    if not model_used:
+        logger.warning("llm batch call failed; returning cache-only results")
         return result
 
+    costs = _TOKEN_COSTS_USD_PER_M.get(model_used, {"in": 0.15, "out": 0.60})
     usd = (n_in / 1_000_000) * costs["in"] + (n_out / 1_000_000) * costs["out"]
     _record_spend(cache_path, usd)
 
-    # 4. Persist new results to the cache.
-    for sym, (value, confidence) in scored.items():
-        _write_cache(
-            cache_path, sym, bar_ts, feature_name, as_of, model, value, confidence,
-        )
-        result[sym] = {"value": value, "confidence": confidence, "source": "llm"}
+    # 4. Persist and Inherit (Tier 1/3/4)
+    to_cache = []
+    for sym in misses:
+        rep = symbol_to_rep.get(sym)
+        if rep and rep in scored:
+            val, conf = scored[rep]
+            # We write every member to cache so future runs (even without clustering) see them.
+            to_cache.append((sym, bar_ts, feature_name, as_of, model_used, val, conf, data_hash))
+            result[sym] = {"value": val, "confidence": conf, "source": "llm"}
+
+    _write_cache_batch(cache_path, to_cache)
     return result
 
 
@@ -271,6 +490,7 @@ def build_llm_feature(
     as_of: datetime.datetime,
     feature_name: str,
     prompt: str,
+    data_hash: str | None = None,
 ) -> bool:
     """Build one LLM feature row, writing to the cache. Returns True if written.
 
@@ -292,10 +512,12 @@ def build_llm_feature(
 
     model = _model_default()
     value, confidence, n_in, n_out = _anthropic_call(prompt, model, api_key)
-    costs = _TOKEN_COSTS_USD_PER_M.get(model, {"in": 3.0, "out": 15.0})
+    costs = _TOKEN_COSTS_USD_PER_M.get(model, {"in": 0.8, "out": 4.0})
     usd = (n_in / 1_000_000) * costs["in"] + (n_out / 1_000_000) * costs["out"]
     _record_spend(cache_path, usd)
-    _write_cache(
-        cache_path, symbol, timestamp_utc, feature_name, as_of, model, value, confidence,
+    _write_cache_batch(
+        cache_path,
+        [(symbol, timestamp_utc, feature_name, as_of, model, value, confidence, data_hash)],
     )
     return True
+

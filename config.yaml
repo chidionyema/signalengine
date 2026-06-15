@@ -57,8 +57,9 @@ llm:                              # numeric core stays deterministic; LLM only i
   policy: use_where_it_earns_it
   used_in: [ingestion, research]
   cache: true
-  cache_path: llm_features.duckdb # C10: cache store for LLM-derived features
+  cache_path: data_store/llm_features.duckdb # C10: cache store for LLM-derived features
   model: null                     # C10: default Anthropic model id; null => feature disabled
+  staleness_hours: 6              # Tier 1: Don't re-query for the same symbol within N hours
   spend_budget:
     daily_cap_usd: 2
     alarm: true

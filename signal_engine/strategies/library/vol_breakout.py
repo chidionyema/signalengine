@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
+import math
 from typing import Any
 
 import polars as pl
@@ -12,8 +15,14 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class VolBreakoutState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+    returns: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class VolBreakout(Strategy):
+class VolBreakout(Strategy[VolBreakoutState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="vol_breakout",
@@ -74,3 +83,53 @@ class VolBreakout(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> VolBreakoutState:
+        return VolBreakoutState()
+
+    def step(
+        self, row: dict[str, Any], state: VolBreakoutState, params: dict[str, Any]
+    ) -> tuple[float, VolBreakoutState]:
+        sw = params.get("short_window", self.meta.params["short_window"])
+        lw = params.get("long_window", self.meta.params["long_window"])
+        lb = params.get("lookback", self.meta.params["lookback"])
+        threshold = params.get("threshold", self.meta.params["threshold"])
+        close = row["close"]
+
+        if len(state.closes) > 0:
+            ret = close / state.closes[-1] - 1.0
+            state.returns.append(ret)
+
+        state.closes.append(close)
+
+        max_closes = max(lw + 1, lb + 1)
+        if len(state.closes) > max_closes:
+            state.closes.popleft()
+
+        if len(state.returns) > lw:
+            state.returns.popleft()
+
+        weight = 0.0
+        if len(state.closes) >= lb + 1 and len(state.returns) == lw:
+            short_rets = list(state.returns)[-sw:]
+            long_rets = list(state.returns)
+
+            mean_short = sum(short_rets) / sw
+            mean_long = sum(long_rets) / lw
+
+            var_short = sum((x - mean_short) ** 2 for x in short_rets) / (sw - 1) if sw > 1 else 0
+            var_long = sum((x - mean_long) ** 2 for x in long_rets) / (lw - 1) if lw > 1 else 0
+
+            std_short = math.sqrt(var_short)
+            std_long = math.sqrt(var_long)
+
+            if std_long > 0:
+                vr = std_short / std_long
+                if vr > threshold:
+                    m = close / state.closes[-(lb + 1)] - 1.0
+                    if m > 0:
+                        weight = 1.0
+                    elif m < 0:
+                        weight = -1.0
+
+        return weight, state

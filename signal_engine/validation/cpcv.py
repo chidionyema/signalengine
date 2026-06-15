@@ -40,6 +40,9 @@ def generate_cpcv_splits(n_samples: int, n_splits: int, purge_bars: int, embargo
         yield train_indices, test_indices
 
 
+_CPCV_CACHE: dict[Any, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+
+
 def cpcv_oos_returns(
     strategy: Strategy,
     data: pl.DataFrame,
@@ -51,11 +54,24 @@ def cpcv_oos_returns(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Run the strategy through purged & embargoed CV folds and stitch the OOS results.
 
-    This is the F6.3 integration: where walk-forward gives one contiguous roll-forward path,
-    CPCV evaluates the strategy on every test fold with the surrounding train samples purged
-    and embargoed, so no information leaks across a split. The stitched test-fold returns feed
-    the Deflated Sharpe in the promotion gate. Returns (strategy_returns, costs, market_returns).
+    Optimized (Tier 4): Memoizes results based on (strategy, params, data_hash).
     """
+    from signal_engine.research.fit_store import fit_data_hash
+
+    # Simple in-memory cache for repeated evaluations
+    symbol = data["symbol"][0] if not data.is_empty() else "unknown"
+    h = fit_data_hash({symbol: data})
+    key = (
+        strategy.meta.name,
+        frozenset(params.items()),
+        h,
+        n_splits,
+        purge_bars,
+        embargo_bars,
+    )
+    if key in _CPCV_CACHE:
+        return _CPCV_CACHE[key]
+
     df = prepare_returns(data)
     n = len(df)
 
@@ -72,4 +88,6 @@ def cpcv_oos_returns(
         all_costs.extend(costs)
         all_market.extend(mkt)
 
-    return np.array(all_rets), np.array(all_costs), np.array(all_market)
+    result = (np.array(all_rets), np.array(all_costs), np.array(all_market))
+    _CPCV_CACHE[key] = result
+    return result

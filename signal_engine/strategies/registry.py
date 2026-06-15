@@ -16,9 +16,7 @@ from collections.abc import Callable, Iterator
 from signal_engine.strategies.base import Strategy
 
 # Recognised strategy families (spec Part 4). Used to tag and filter the library.
-FAMILIES = frozenset(
-    {"technical", "fundamental", "event"}
-)
+FAMILIES = frozenset({"technical", "fundamental", "event"})
 
 _REGISTRY: dict[str, type[Strategy]] = {}
 _FAMILY: dict[str, str] = {}

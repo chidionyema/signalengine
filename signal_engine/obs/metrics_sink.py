@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import duckdb
+from ._dbio import write_with_retry
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metrics (
@@ -29,12 +29,13 @@ class MetricsSink:
     def __init__(self, store_path: Path):
         store_path.mkdir(parents=True, exist_ok=True)
         self._db = store_path / "obs.duckdb"
-        with duckdb.connect(str(self._db)) as con:
-            con.execute(_SCHEMA)
+        write_with_retry(self._db, lambda con: con.execute(_SCHEMA))
 
     def record(self, run_id: str, ts, name: str, value: float, **tags: object) -> None:
-        with duckdb.connect(str(self._db)) as con:
-            con.execute(
+        write_with_retry(
+            self._db,
+            lambda con: con.execute(
                 "INSERT INTO metrics VALUES (?, ?, ?, ?, ?)",
                 [run_id, ts, name, float(value), json.dumps(tags)],
-            )
+            ),
+        )

@@ -1,3 +1,5 @@
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -8,8 +10,13 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class TSMomentumState:
+    closes: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class TimeSeriesMomentum(Strategy):
+class TimeSeriesMomentum(Strategy[TSMomentumState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="ts_momentum",
@@ -68,3 +75,19 @@ class TimeSeriesMomentum(Strategy):
                 targets[symbol] = weight
 
         return targets
+
+    def initial_state(self) -> TSMomentumState:
+        return TSMomentumState()
+
+    def step(
+        self, row: dict[str, Any], state: TSMomentumState, params: dict[str, Any]
+    ) -> tuple[float, TSMomentumState]:
+        lookback = params.get("lookback", self.meta.params["lookback"])
+        state.closes.append(row["close"])
+        if len(state.closes) > lookback + 1:
+            state.closes.popleft()
+        if len(state.closes) < lookback + 1:
+            return 0.0, state
+        momentum = state.closes[-1] / state.closes[0] - 1.0
+        weight = 1.0 if momentum > 0 else -1.0 if momentum < 0 else 0.0
+        return max(-1.0, min(1.0, weight)), state

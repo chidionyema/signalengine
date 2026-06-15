@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import collections
+import dataclasses
 import datetime
 from typing import Any
 
@@ -12,8 +14,14 @@ from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
 
+@dataclasses.dataclass
+class DonchianBreakoutState:
+    highs: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+    lows: collections.deque[float] = dataclasses.field(default_factory=collections.deque)
+
+
 @register("technical")
-class DonchianBreakout(Strategy):
+class DonchianBreakout(Strategy[DonchianBreakoutState]):
     def __init__(self) -> None:
         self.meta = StrategyMeta(
             name="donchian_breakout",
@@ -55,3 +63,29 @@ class DonchianBreakout(Strategy):
             else:
                 targets[row["symbol"]] = 0.0
         return targets
+
+    def initial_state(self) -> DonchianBreakoutState:
+        return DonchianBreakoutState()
+
+    def step(
+        self, row: dict[str, Any], state: DonchianBreakoutState, params: dict[str, Any]
+    ) -> tuple[float, DonchianBreakoutState]:
+        window = params.get("window", self.meta.params["window"])
+        close, high, low = row["close"], row["high"], row["low"]
+
+        weight = 0.0
+        if len(state.highs) == window:
+            donchian_high = max(state.highs)
+            donchian_low = min(state.lows)
+            if close > donchian_high:
+                weight = 1.0
+            elif close < donchian_low:
+                weight = -1.0
+
+        state.highs.append(high)
+        state.lows.append(low)
+        if len(state.highs) > window:
+            state.highs.popleft()
+            state.lows.popleft()
+
+        return weight, state

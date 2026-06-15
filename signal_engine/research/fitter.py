@@ -33,6 +33,7 @@ import datetime
 import os
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from signal_engine.portfolio.risk import correlation_combine
@@ -57,18 +58,34 @@ def _evaluate_param_set(
     train_bars: int,
     test_bars: int,
     step_bars: int,
+    store_path: Path | None = None,
+    data_hash: str | None = None,
 ) -> tuple[str, dict[str, Any], float, dict[str, list[float]]]:
     """Score one (strategy, param-set) POOLED across the universe.
 
-    Top-level and picklable: it receives the strategy NAME (not an instance) and re-instantiates
-    the strategy from the registry inside this (possibly worker) process. Runs walk-forward on each
-    symbol's frame, collects per-symbol OOS Sharpe and OOS return series.
-
-    Returns ``(strategy_name, params, pooled_score, oos_returns_by_symbol)`` where ``pooled_score``
-    is the cross-sectional MEAN OOS Sharpe over symbols that produced at least one OOS bar (symbols
-    too short are skipped, not scored as 0). ``oos_returns_by_symbol`` maps each scored symbol to
-    its OOS return series so the caller can build the pooled series for the combine.
+    Optimized (Tier 4): Checks FitStore for cached results before evaluating.
+    Includes retry logic for DuckDB connection to handle multi-process contention.
     """
+    import time
+
+    import duckdb
+
+    from signal_engine.research.fit_store import FitStore
+
+    cached = None
+    if store_path and data_hash:
+        # Retry loop for DuckDB lock contention (Phase 4 hardening)
+        for _ in range(5):
+            try:
+                store = FitStore(store_path)
+                cached = store.get_wf_result(strategy_name, params, data_hash)
+                break
+            except (duckdb.IOException, duckdb.ConnectionException):
+                time.sleep(0.1)
+
+    if cached:
+        return strategy_name, params, cached[0], cached[1]
+
     # In a fresh worker process the registry is empty until the library is imported.
     registry.load_library()
     strategy = registry.get(strategy_name)
@@ -92,6 +109,17 @@ def _evaluate_param_set(
         oos_returns_by_symbol[symbol] = wf.oos_returns
 
     pooled_score = float(sum(sharpes) / len(sharpes)) if sharpes else -float("inf")
+
+    if store_path and data_hash:
+        for _ in range(5):
+            try:
+                store.save_wf_result(
+                    strategy_name, params, data_hash, pooled_score, oos_returns_by_symbol
+                )
+                break
+            except (duckdb.IOException, duckdb.ConnectionException):
+                time.sleep(0.1)
+
     return strategy_name, params, pooled_score, oos_returns_by_symbol
 
 
@@ -114,6 +142,8 @@ def _init_worker(
     train_bars: int,
     test_bars: int,
     step_bars: int,
+    store_path: Path | None = None,
+    data_hash: str | None = None,
 ) -> None:
     """Pool initializer: load the strategy library and cache the invariant fit context ONCE.
 
@@ -127,6 +157,8 @@ def _init_worker(
     _WORKER_CTX["train_bars"] = train_bars
     _WORKER_CTX["test_bars"] = test_bars
     _WORKER_CTX["step_bars"] = step_bars
+    _WORKER_CTX["store_path"] = store_path
+    _WORKER_CTX["data_hash"] = data_hash
 
 
 def _evaluate_chunk(
@@ -147,6 +179,8 @@ def _evaluate_chunk(
             train_bars=ctx["train_bars"],
             test_bars=ctx["test_bars"],
             step_bars=ctx["step_bars"],
+            store_path=ctx.get("store_path"),
+            data_hash=ctx.get("data_hash"),
         )
         for name, params in chunk
     ]
@@ -218,8 +252,13 @@ def fit_pooled(
     Returns the list of fitted models (empty if nothing produced an OOS series).
     """
     h = fit_data_hash(frames)
-    if store is not None and store.has_fit(data_hash=h):
-        return store.latest(scope=scope)
+    if store is not None:
+        # Content-addressed skip: identical inputs (same hash) reuse the stored batch regardless
+        # of the current as_of, returning it BY HASH (not latest(scope), which ignores the hash
+        # and could return a wrong newer batch — the latent lookahead).
+        cached = store.get_by_hash(data_hash=h, scope=scope)
+        if cached:
+            return cached
 
     registry.load_library()
 
@@ -243,6 +282,8 @@ def fit_pooled(
                 train_bars=train_bars,
                 test_bars=test_bars,
                 step_bars=step_bars,
+                store_path=store._db if store else None,
+                data_hash=h,
             )
             for name, params in tasks
         ]
@@ -263,8 +304,16 @@ def fit_pooled(
         try:
             with ProcessPoolExecutor(
                 max_workers=n_workers,
-                initializer=_init_worker,
-                initargs=(frames, cost_model, train_bars, test_bars, step_bars),
+                initializer=_init_worker,  # type: ignore[arg-type]  # mypy can't verify init fn against initargs
+                initargs=(
+                    frames,
+                    cost_model,
+                    train_bars,
+                    test_bars,
+                    step_bars,
+                    str(store._db) if store else None,
+                    h,
+                ),  # type: ignore[arg-type]
             ) as pool:
                 futures = [pool.submit(_evaluate_chunk, chunk) for chunk in chunks]
                 results = [r for f in futures for r in f.result()]

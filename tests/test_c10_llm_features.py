@@ -53,16 +53,17 @@ def _write_cache(cache_path: Path, rows: list[dict[str, object]]) -> None:
                 model VARCHAR,
                 value DOUBLE,
                 confidence DOUBLE,
+                data_hash VARCHAR,
                 ts TIMESTAMP
             )
             """
         )
         for r in rows:
             con.execute(
-                "INSERT INTO llm_features VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO llm_features VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [
                     r["symbol"], r["timestamp_utc"], r["feature_name"], r["as_of"],
-                    r["model"], r["value"], r["confidence"], r["ts"],
+                    r["model"], r["value"], r["confidence"], r.get("data_hash"), r["ts"],
                 ],
             )
 
