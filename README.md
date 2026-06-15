@@ -31,3 +31,15 @@ uv run mypy                        # typecheck
 uv run pytest                      # tests (incl. determinism-boundary guard)
 uv run signal-engine-run           # M0 smoke: JSON log line + heartbeat -> data_store/obs.duckdb
 ```
+
+## Performance Targets
+
+| Operation | Target | Current |
+|---|---|---|
+| Daemon cold-start import | < 2s | 1.54s |
+| ForwardRunner warmup | < 1s | 0.38s |
+| Per-tick latency (daily bar) | < 50ms | ~35ms |
+| Worst-case OMS write (no contention) | < 10ms | ~113ms (sync) |
+
+See `docs/PERFORMANCE_AUDIT.md` for the full tick-path breakdown and remaining
+optimization backlog.

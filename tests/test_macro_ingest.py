@@ -108,9 +108,15 @@ def test_ingest_dispatch_routes_macro_classes():
     """T-DISPATCH-MACRO: _ingest routes forex/commodities to the matching adapter."""
     from signal_engine.scheduler import run_basket
 
+    # _ingest imports these lazily from yfinance_macro at call time (perf: defer
+    # yfinance import), so patch the source module, not a run_basket attribute.
     with (
-        mock.patch.object(run_basket, "ingest_yfinance_forex") as fx,
-        mock.patch.object(run_basket, "ingest_yfinance_commodities") as commod,
+        mock.patch(
+            "signal_engine.data.ingest.yfinance_macro.ingest_yfinance_forex"
+        ) as fx,
+        mock.patch(
+            "signal_engine.data.ingest.yfinance_macro.ingest_yfinance_commodities"
+        ) as commod,
     ):
         run_basket._ingest("EURUSD=X", "forex")
         run_basket._ingest("GC=F", "commodities")

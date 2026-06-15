@@ -389,6 +389,7 @@ class TestWorldviewBuilder:
         })()
 
         with (
+            patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}),
             patch(
                 "signal_engine.agents.worldview_builder.read_unprocessed_news",
                 return_value=news_items,
@@ -444,6 +445,7 @@ class TestWorldviewBuilder:
             "llm": type("L", (), {"cache_path": "llm_features.duckdb"})(),
         })()
         with (
+            patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}),
             patch(
                 "signal_engine.agents.worldview_builder.read_unprocessed_news",
                 return_value=[{
@@ -502,6 +504,7 @@ class TestWorldviewBuilder:
             "llm": type("L", (), {"cache_path": "llm_features.duckdb"})(),
         })()
         with (
+            patch.dict("os.environ", {"ANTHROPIC_API_KEY": "test-key"}),
             patch(
                 "signal_engine.agents.worldview_builder._llm_call",
                 return_value=(weekly_response, 200, 100),
