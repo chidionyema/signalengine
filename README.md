@@ -42,4 +42,5 @@ uv run signal-engine-run           # M0 smoke: JSON log line + heartbeat -> data
 | Worst-case OMS write (no contention) | < 10ms | ~113ms (sync) |
 
 See `docs/PERFORMANCE_AUDIT.md` for the full tick-path breakdown and remaining
-optimization backlog.
+optimization backlog. See `docs/LIVE_FEED_SPEC.md` for the live ingest design
+(rate limiting, closed-bar rule, merge-write, integration point).
