@@ -41,6 +41,7 @@ def simulate_segment(
     params: dict[str, Any],
     start: int,
     end: int,
+    simulated_notional: float = 100000.0,
 ) -> tuple[list[float], list[float], list[float]]:
     """Point-in-time OOS simulation over the half-open bar range [start, end).
 
@@ -55,19 +56,19 @@ def simulate_segment(
     # The strategies in the library are built with causal (trailing) primitives.
     full_history = df.slice(0, end)
     as_of_last = df.row(end - 1, named=True)["timestamp_utc"]
-    
+
     # We call features() once. It returns a frame with all indicator columns.
     computed_features = strategy.features(full_history, as_of=as_of_last)
-    
+
     strat_returns: list[float] = []
     costs: list[float] = []
     market_returns: list[float] = []
-    
+
     # We need the target weights for every bar in [start, end).
     # target_position() usually takes the latest row, but we can call it on the segment.
     # However, target_position's contract in most strategies is to look at the 'last' row.
     # So we still need to loop, but we loop over the already-computed feature frame.
-    
+
     current_weights: dict[str, float] = {}
 
     for global_idx in range(start, end):
@@ -90,13 +91,14 @@ def simulate_segment(
         if abs(trade_weight) > 0:
             # volatility and asset_return are already in the frame from prepare_returns
             cost_bd = cost_model.cost(
-                notional=trade_weight * 1000.0,
+                notional=trade_weight * simulated_notional,
                 side="buy" if trade_weight > 0 else "sell",
                 price=current_bar["close"],
                 volatility=current_bar["volatility"],
                 adv=current_bar.get("volume", 1000000.0) * current_bar["close"],
             )
-            cost_total = cost_bd.total / 1000.0
+            # Normalise the absolute cost back to a fractional return cost
+            cost_total = cost_bd.total / simulated_notional
 
         asset_ret = current_bar["asset_return"] or 0.0
         strat_returns.append(target_weight * asset_ret)

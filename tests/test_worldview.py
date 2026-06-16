@@ -366,6 +366,7 @@ class TestWorldviewBuilder:
     def test_build_hourly_calls_llm_and_writes(
         self,
         tmp_cache: pathlib.Path,
+        tmp_path: pathlib.Path,
         mock_llm_response: dict,
     ):
         now = datetime.datetime(2025, 6, 1, 12, 0, tzinfo=datetime.UTC)
@@ -384,7 +385,7 @@ class TestWorldviewBuilder:
         # worldview_builder uses s.repo_root / s.llm.cache_path directly,
         # so we must patch the settings object to redirect all paths.
         mock_settings = type("M", (), {
-            "repo_root": tmp_cache,
+            "repo_root": tmp_path,
             "llm": type("L", (), {"cache_path": "llm_features.duckdb"})(),
         })()
 
@@ -430,7 +431,7 @@ class TestWorldviewBuilder:
         assert "no API key" in result["errors"]
 
     def test_build_hourly_unknown_theme_defaults_to_none(
-        self, tmp_cache: pathlib.Path
+        self, tmp_cache: pathlib.Path, tmp_path: pathlib.Path
     ):
         now = datetime.datetime(2025, 6, 1, tzinfo=datetime.UTC)
         llm_response = {
@@ -441,7 +442,7 @@ class TestWorldviewBuilder:
             "shift_reason": "",
         }
         mock_settings = type("M", (), {
-            "repo_root": tmp_cache,
+            "repo_root": tmp_path,
             "llm": type("L", (), {"cache_path": "llm_features.duckdb"})(),
         })()
         with (
@@ -473,7 +474,7 @@ class TestWorldviewBuilder:
             rows = read_worldview(["BTC/USDT"], now)
             assert rows[0].theme == "NONE"
 
-    def test_build_weekly_synthesizes_regime(self, tmp_cache: pathlib.Path):
+    def test_build_weekly_synthesizes_regime(self, tmp_cache: pathlib.Path, tmp_path: pathlib.Path):
         now = datetime.datetime(2025, 6, 1, tzinfo=datetime.UTC)
 
         write_worldview(
@@ -500,7 +501,7 @@ class TestWorldviewBuilder:
         }
 
         mock_settings = type("M", (), {
-            "repo_root": tmp_cache,
+            "repo_root": tmp_path,
             "llm": type("L", (), {"cache_path": "llm_features.duckdb"})(),
         })()
         with (

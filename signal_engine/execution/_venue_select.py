@@ -25,6 +25,10 @@ def select_venue(config, cost_model=None, initial_cash: float = 10000.0):
         from signal_engine.execution.brokers.binance_testnet import BinanceTestnetVenue
 
         return BinanceTestnetVenue()
+    if config.mode == "test_stub":
+        # Hidden mode for unit tests only
+        from tests.stub_venue import StubBinanceTestnetVenue
+        return StubBinanceTestnetVenue()
     if config.mode == "live":
         from signal_engine.execution.brokers.binance_live import BinanceLiveVenue
 

@@ -14,6 +14,16 @@ from pathlib import Path
 import pandas as pd
 import polars as pl
 import streamlit as st
+from pydantic import ValidationError
+
+from signal_engine.config import (
+    clear_override,
+    get_settings,
+    reload_settings,
+    write_override,
+)
+from signal_engine.control import read_control, write_command
+from signal_engine.data.store import migrate_ohlcv_partitions
 
 st.set_page_config(
     page_title="Signal Engine — Command Center",
@@ -63,8 +73,8 @@ def _age(ts: datetime.datetime | None) -> str:
     if ts is None:
         return "?"
     if ts.tzinfo is None:
-        ts = ts.replace(tzinfo=datetime.timezone.utc)
-    m = (datetime.datetime.now(datetime.timezone.utc) - ts).total_seconds() / 60
+        ts = ts.replace(tzinfo=datetime.UTC)
+    m = (datetime.datetime.now(datetime.UTC) - ts).total_seconds() / 60
     if m < 1:
         return "just now"
     if m < 60:
@@ -86,7 +96,7 @@ def _run_id_time(run_id: str | None) -> datetime.datetime | None:
     stamp = str(run_id).split("_", 1)[1]
     try:
         return datetime.datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(
-            tzinfo=datetime.timezone.utc
+            tzinfo=datetime.UTC
         )
     except ValueError:
         return None
@@ -120,7 +130,7 @@ def last_trade_times() -> dict[str, datetime.datetime]:
     for sym, run_id, ts in rows:
         t = _run_id_time(run_id)
         if t is None and ts is not None:
-            t = ts if ts.tzinfo else ts.replace(tzinfo=datetime.timezone.utc)
+            t = ts if ts.tzinfo else ts.replace(tzinfo=datetime.UTC)
         if t is None:
             continue
         cur = out.get(str(sym))
@@ -144,9 +154,9 @@ def system_status() -> dict:
                 if row and row[0]:
                     last_seen = row[0]
                     if last_seen.tzinfo is None:
-                        last_seen = last_seen.replace(tzinfo=datetime.timezone.utc)
+                        last_seen = last_seen.replace(tzinfo=datetime.UTC)
                     daemon_ok = (
-                        datetime.datetime.now(datetime.timezone.utc) - last_seen
+                        datetime.datetime.now(datetime.UTC) - last_seen
                     ).total_seconds() < 300
         except Exception:
             pass
@@ -174,8 +184,8 @@ def system_status() -> dict:
             if len(df):
                 ts = df.row(len(df) - 1, named=True)["timestamp_utc"]
                 if ts.tzinfo is None:
-                    ts = ts.replace(tzinfo=datetime.timezone.utc)
-                now = datetime.datetime.now(datetime.timezone.utc)
+                    ts = ts.replace(tzinfo=datetime.UTC)
+                now = datetime.datetime.now(datetime.UTC)
                 feed_age = (now - ts).total_seconds() / 60
                 # Healthy until we've missed a full bar: forming bar (1 interval)
                 # + the just-closed bar (1 interval) + a 15-min ingest grace.
@@ -480,7 +490,6 @@ def load_tracking_ratio() -> float | None:
     return None
 
 def load_leaderboard() -> pd.DataFrame:
-    import duckdb
     from signal_engine.obs.leaderboard import Leaderboard
 
     db = _DATA_STORE / "obs.duckdb"
@@ -614,11 +623,12 @@ with sc5:
 st.divider()
 
 # ── Tabs ──────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "🎛️ Cockpit (PM)", 
     "🧠 Worldview (AI)", 
     "📈 Strategy Attribution", 
-    "⚙️ Execution Health"
+    "⚙️ Execution Health", 
+    "⚙️ Control & Config"
 ])
 
 # =====================================================================
@@ -920,3 +930,393 @@ with tab4:
             hide_index=True,
             height=500
         )
+
+
+    # ===================================================================
+    # TAB 5: CONTROL & CONFIG
+    # ===================================================================
+    with tab5:
+        # Persistent banner state
+        if "restart_banner" not in st.session_state:
+            st.session_state.restart_banner = False
+        if "config_success" not in st.session_state:
+            st.session_state.config_success = ""
+        if "config_error" not in st.session_state:
+            st.session_state.config_error = ""
+
+        # Helper: render apply-scope badge
+        BADGE = {"live": "🟢", "next_cycle": "🟡", "restart": "🟠", "migrate": "🔴"}
+
+        def _badge(scope: str) -> str:
+            return BADGE.get(scope, "🟢")
+
+        # Engine Control Panel
+        st.subheader("🖥️ Engine Control")
+        ctrl = read_control()
+        state = ctrl["state"]
+        ack = ctrl["ack"]
+        running = state.get("running", False)
+        paused = state.get("paused", False)
+        status_label = "⏸ Paused" if paused else ("▶ Running" if running else "⏹ Stopped")
+
+        col_status, col_pause, col_restart, col_reset = st.columns(4)
+        with col_status:
+            st.metric("Daemon", status_label)
+        with col_pause:
+            if paused:
+                if st.button("▶ Resume", type="primary", use_container_width=True):
+                    write_command("resume")
+                    st.rerun()
+            else:
+                if st.button("⏸ Pause", use_container_width=True):
+                    write_command("pause")
+                    st.rerun()
+        with col_restart:
+            if st.button("🔄 Restart", use_container_width=True):
+                write_command("restart")
+                st.rerun()
+        with col_reset:
+            confirm_reset = st.text_input(
+                "Type RESET to confirm",
+                placeholder="",
+                key="reset_confirm_input",
+            )
+            if st.button(
+                "💸 Reset to $10k",
+                use_container_width=True,
+                disabled=confirm_reset != "RESET",
+            ):
+                write_command("reset")
+                st.session_state.reset_confirm_input = ""
+                st.rerun()
+
+        # Last ack display
+        if ack.get("id"):
+            ack_status = ack.get("status", "")
+            ack_color = "green" if ack_status == "applied" else "red"
+            st.markdown(
+                f"**Last command:** `{ack.get('action', '')}` — "
+                f":{ack_color}[{ack_status}]"
+                + (f" — _{ack.get('error', '')}_" if ack.get("error") else ""),
+            )
+
+        st.divider()
+
+        # Load config snapshots for comparison display
+        overrides_path = _REPO_ROOT / "config.overrides.yaml"
+        snap = get_settings()
+        st.session_state._cfg_snap = snap
+        if overrides_path.exists():
+            bak = overrides_path.with_suffix(".yaml.bak")
+            overrides_path.rename(bak)
+            try:
+                reload_settings()
+                st.session_state._cfg_base = get_settings()
+            finally:
+                bak.rename(overrides_path)
+                reload_settings()
+        else:
+            st.session_state._cfg_base = snap
+
+        def _current(key: str) -> str:
+            """Effective value from current settings."""
+            parts = key.split(".")
+            val = st.session_state._cfg_snap
+            for p in parts:
+                if hasattr(val, p):
+                    val = getattr(val, p, None)
+                elif isinstance(val, dict):
+                    val = val.get(p)
+                else:
+                    return "—"
+                if val is None:
+                    return "—"
+            return str(val) if val is not None else "—"
+
+        def _base(key: str) -> str:
+            """Base config value (no overrides applied)."""
+            parts = key.split(".")
+            val = st.session_state._cfg_base
+            for p in parts:
+                if hasattr(val, p):
+                    val = getattr(val, p, None)
+                elif isinstance(val, dict):
+                    val = val.get(p)
+                else:
+                    return "—"
+                if val is None:
+                    return "—"
+            return str(val) if val is not None else "—"
+
+        scopes_needing_restart: set = set()
+        TIMEFRAME_SCOPES = ("migrate",)
+
+        def _form_edit(
+            group_key: str,
+            label: str,
+            scope: str,
+            fields: list,
+        ) -> set:
+            needs: set = set()
+            with st.expander(f"{_badge(scope)} {label}", expanded=True):
+                with st.form(group_key, border=True):
+                    values: dict = {}
+                    for dot_key, field_label, field_type, extra in fields:
+                        current_val = _current(dot_key)
+                        try:
+                            cv = float(current_val) if current_val not in ("—", "True", "False") else None
+                        except (ValueError, TypeError):
+                            cv = None
+                        if field_type is bool:
+                            values[dot_key] = st.checkbox(
+                                field_label, value=current_val == "True"
+                            )
+                        elif field_type is int:
+                            values[dot_key] = st.number_input(
+                                field_label,
+                                value=int(cv) if cv is not None else 0,
+                                step=extra.get("step", 1),
+                                format="%d",
+                            )
+                        elif field_type is float:
+                            values[dot_key] = st.number_input(
+                                field_label,
+                                value=float(cv) if cv is not None else 0.0,
+                                step=extra.get("step", 0.01),
+                            )
+                        elif field_type is str and extra.get("options"):
+                            opts = extra["options"]
+                            idx = opts.index(current_val) if current_val in opts else 0
+                            values[dot_key] = st.selectbox(
+                                field_label, opts, index=idx
+                            )
+                        else:
+                            values[dot_key] = st.text_input(
+                                field_label, value=current_val
+                            )
+
+                    submitted = st.form_submit_button(
+                        f"Apply {label}", use_container_width=True
+                    )
+                    reset_default = st.form_submit_button(
+                        "↩ Reset to default", use_container_width=True
+                    )
+
+                    if submitted:
+                        nested: dict = {}
+                        for dot_key, val in values.items():
+                            parts = dot_key.split(".")
+                            node = nested
+                            for p in parts[:-1]:
+                                node = node.setdefault(p, {})
+                            node[parts[-1]] = val
+                        try:
+                            reload_settings()
+                            write_override(nested)
+                            st.session_state.config_success = f"{label} updated."
+                            st.session_state.config_error = ""
+                            if scope in TIMEFRAME_SCOPES:
+                                needs.add("migrate")
+                            elif scope == "restart":
+                                needs.add("restart")
+                        except ValidationError as e:
+                            errs = "; ".join(
+                                ".".join(str(x) for x in ee["loc"])
+                                + ": " + ee["msg"]
+                                for ee in e.errors()
+                            )
+                            st.session_state.config_error = (
+                                str(e.error_count())
+                                + " validation error(s): "
+                                + errs
+                            )
+                            st.session_state.config_success = ""
+
+                    if reset_default:
+                        try:
+                            keys_to_clear = [f[0] for f in fields]
+                            reload_settings()
+                            clear_override(keys_to_clear)
+                            st.session_state.config_success = f"{label} reset."
+                            st.session_state.config_error = ""
+                        except Exception as e:
+                            st.session_state.config_error = str(e)
+
+            return needs
+
+        # ── Display ─────────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "display", "🟢 Display", "live",
+            [("display.refreshCadence", "Refresh cadence (seconds)", int, {"step": 1})],
+        )
+
+        # ── Live Feed ──────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "live_feed", "🔴 Live Feed", "migrate",
+            [
+                ("live_feed.enabled", "Enabled", bool, {}),
+                (
+                    "live_feed.timeframe", "Timeframe", str,
+                    {"options": ["1m", "5m", "15m", "1h", "4h", "1d"]},
+                ),
+                ("live_feed.lookback_bars", "Lookback bars", int, {"step": 1}),
+                (
+                    "live_feed.max_history_bars", "Max history bars", int,
+                    {"step": 100},
+                ),
+            ],
+        )
+
+        # ── Risk ───────────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "risk", "🟡 Risk", "next_cycle",
+            [
+                ("risk.caps.leverage", "Max leverage", float, {"step": 0.1}),
+                ("risk.caps.per_instrument", "Per-instrument cap", float, {"step": 0.01}),
+                (
+                    "risk.caps.portfolio_dd_killswitch",
+                    "Portfolio DD killswitch", float, {"step": 0.01},
+                ),
+                ("risk.caps.max_positions", "Max positions", int, {"step": 1}),
+                ("risk.caps.stop_loss_pct", "Stop loss %", float, {"step": 0.001}),
+                ("risk.vol_target", "Vol target", float, {"step": 0.001}),
+            ],
+        )
+
+        # ── Execution ─────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "execution", "🟠 Execution", "restart",
+            [
+                (
+                    "execution.mode", "Mode", str,
+                    {"options": ["internal_sim", "testnet", "live"]},
+                ),
+                (
+                    "execution.order_timeout_sec", "Order timeout (sec)", int,
+                    {"step": 1},
+                ),
+                ("execution.retry_max", "Max retries", int, {"step": 1}),
+            ],
+        )
+
+        # ── LLM ─────────────────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "llm", "🟡 LLM / Worldview", "next_cycle",
+            [
+                (
+                    "llm.model", "Model", str,
+                    {
+                        "options": [
+                            "gpt-4o-mini", "gpt-4o", "claude-sonnet",
+                            "claude-haiku", "gemini-2.0-flash",
+                        ]
+                    },
+                ),
+                ("llm.staleness_hours", "Staleness hours", int, {"step": 1}),
+                (
+                    "llm.spend_budget.daily_cap_usd", "Daily spend cap (USD)",
+                    float, {"step": 1.0},
+                ),
+            ],
+        )
+
+        # ── Universe ────────────────────────────────────────────────────────────
+        with st.expander("🟠 Universe", expanded=True):
+            with st.form("universe", border=True):
+                univ_syms = "\n".join(
+                    st.session_state._cfg_snap.universe.instruments
+                )
+                univ_syms = st.text_area(
+                    "Instruments (one per line)",
+                    value=univ_syms,
+                    height=120,
+                    help="⚠️ Restart required.",
+                )
+                submitted = st.form_submit_button(
+                    "Apply Universe", use_container_width=True
+                )
+                if submitted:
+                    syms = [s.strip() for s in univ_syms.split("\n") if s.strip()]
+                    try:
+                        write_override({"universe": {"instruments": syms}})
+                        scopes_needing_restart.add("restart")
+                        st.session_state.config_success = "Universe updated."
+                        st.session_state.config_error = ""
+                    except ValidationError as e:
+                        st.session_state.config_error = str(e)
+                        st.session_state.config_success = ""
+
+        # ── Validation ─────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "validation", "🟠 Validation", "restart",
+            [
+                ("validation.train_bars", "Train bars", int, {"step": 10}),
+                ("validation.test_bars", "Test bars", int, {"step": 5}),
+                ("validation.step_bars", "Step bars", int, {"step": 5}),
+                ("validation.embargo_bars", "Embargo bars", int, {"step": 5}),
+            ],
+        )
+
+        # ── Daemon ───────────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "daemon", "🟡 Daemon", "next_cycle",
+            [
+                (
+                    "daemon.tick_interval_sec", "Tick interval (seconds)", int,
+                    {"step": 1},
+                ),
+            ],
+        )
+
+        # ── Promotion ───────────────────────────────────────────────────────────
+        scopes_needing_restart |= _form_edit(
+            "promotion", "🟡 Promotion", "next_cycle",
+            [
+                ("promotion.min_live_days", "Min live days", int, {"step": 1}),
+                (
+                    "promotion.min_rolling_sharpe", "Min rolling Sharpe", float,
+                    {"step": 0.1},
+                ),
+                ("promotion.max_drawdown", "Max drawdown", float, {"step": 0.01}),
+                ("promotion.drift_limit", "Drift limit", float, {"step": 0.01}),
+            ],
+        )
+
+        # ── Store Migration ────────────────────────────────────────────────────
+        with st.expander("🔴 Store Migration", expanded=False):
+            st.caption(
+                "Move pre-timeframe-partitioned OHLCV data to the new "
+                ".../timeframe={tf}/ layout. Idempotent — safe to run twice."
+            )
+            if st.button("Migrate OHLCV Store", use_container_width=True):
+                try:
+                    n = migrate_ohlcv_partitions(get_settings().store_path)
+                    st.session_state.config_success = f"Migrated {n} file(s)."
+                    st.session_state.config_error = ""
+                except Exception as e:
+                    st.session_state.config_error = str(e)
+
+        # ── Status messages ─────────────────────────────────────────────────────
+        if st.session_state.config_success:
+            st.success(st.session_state.config_success)
+        if st.session_state.config_error:
+            st.error(st.session_state.config_error)
+
+        # ── Restart banner ────────────────────────────────────────────────────
+        # Show banner when: (a) a 🟠/🔴 config change was just submitted but
+        # the daemon hasn't acknowledged the restart yet, OR (b) a restart banner
+        # is latched AND the daemon hasn't yet confirmed restart was applied.
+        cmd_id = ctrl["command"]["id"]
+        needs_restart_ack = bool(scopes_needing_restart)
+        daemon_ackd_restart = (
+            ack.get("id") == state.get("last_applied_id", "")
+            and ack.get("action") == "restart"
+        )
+        if needs_restart_ack and not daemon_ackd_restart:
+            st.session_state.restart_banner = True
+            st.warning(
+                "⚠️ One or more 🟠/🔴 settings changed — a **daemon restart** "
+                "is required. Use the **Restart** button above."
+            )
+        elif daemon_ackd_restart:
+            st.session_state.restart_banner = False

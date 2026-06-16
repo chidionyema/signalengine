@@ -296,6 +296,259 @@ from signal_engine.obs.alerts import alert  # restore the original import
 
 ---
 
+### R15 — Normalise all timestamps to a single timezone before any comparison or arithmetic
+**Prevents:** L1 — `_drop_forming_bar` compared `now_utc` (tz-aware) against
+`last_ts` (tz-naive from ccxt's `pl.Datetime("ms")`) and yfinance's
+`replace_time_zone(None)`. Python raises `TypeError` on naive vs aware comparison;
+the error propagated into `run_cycle`'s `try` block, silently skipping the
+trading tick every cycle.
+
+**How:** Define one canonical timezone for the entire data layer (UTC). Every
+DataFrame timestamp column is normalised to UTC-aware before any arithmetic or
+comparison. A helper `_normalise_ts(datetime.datetime) -> datetime.datetime`
+handles the strip-and-replace pattern. The project-wide "now" is always
+`_now_utc()` returning a UTC-aware datetime.
+
+```python
+# BAD  (mixed timezones — TypeError on comparison)
+now_utc = datetime.datetime.now(datetime.UTC)          # aware
+last_ts = df["timestamp_utc"][-1]                   # naive
+if last_ts + duration > now_utc:                      # TypeError!
+    bars = bars.head(-1)
+
+# GOOD  (both sides UTC-aware)
+def _normalise_ts(ts: datetime.datetime) -> datetime.datetime:
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=datetime.UTC)
+    return ts.astimezone(datetime.UTC)
+
+now_utc = datetime.datetime.now(datetime.UTC)
+last_ts = _normalise_ts(df["timestamp_utc"][-1])
+if last_ts + duration > now_utc:
+    bars = bars.head(-1)
+```
+
+> **Check:** After any DataFrame timestamp construction, grep for `.now(`,
+> `datetime(`, `str.to_datetime`, `.fromtimestamp`. Verify each is UTC-aware.
+
+---
+
+### R16 — Handle the full output schema range of each data source, not just the common case
+**Prevents:** L2 — yfinance's `ticker.history(interval="1d")` returns a
+`Date` column (not `Datetime`) after `reset_index()`. The rename only mapped
+`"Datetime"` → `"timestamp_utc"`, so the daily-equities path raised
+`ColumnNotFoundError` on every invocation. The intraday (1h) path worked fine,
+hiding the failure.
+
+**How:** Before building a data-source adapter, document every schema variant
+the source produces. Build a "schema map" test or a table of variants.
+Pattern: handle column presence by name, not by position.
+
+```python
+# BAD  (only handles Datetime, not Date)
+df = hist.reset_index()
+df = df.rename({"Datetime": "timestamp_utc"})
+# → KeyError on daily bars
+
+# GOOD  (handles both column types)
+df = hist.reset_index()
+if "Date" in df.columns:
+    df = df.rename({"Date": "timestamp_utc"})
+    df = df.with_columns(
+        pl.col("timestamp_utc").map_elements(
+            lambda d: datetime.datetime(d.year, d.month, d.day, tzinfo=datetime.UTC),
+            return_dtype=pl.Datetime("us"),
+        ),
+    )
+elif "Datetime" in df.columns:
+    df = df.rename({"Datetime": "timestamp_utc"})
+    df = df.with_columns(pl.col("timestamp_utc").dt.replace_time_zone(None).dt.replace_time_zone("UTC"))
+```
+
+---
+
+### R17 — No synchronous blocking I/O on money-rail hot paths; all retry loops must be bounded by cycle time
+**Prevents:** L3 — `_call_with_backoff` did `time.sleep(wait)` (up to 300 s × 5 retries)
+synchronously inside `poll()`, which runs before `runner.tick()`. A flaky yfinance
+request froze the entire trading cycle for minutes per symbol.
+
+The spec requires "failures do not block the loop" — retry within a cycle is fine,
+but each retry must be bounded by a short timeout, not the full backoff cap.
+
+**How:** For any function called from a daemon cycle (tick loop, ingest loop):
+- Retry with backoff is acceptable only if each retry has a **network timeout ≤ 10 s**.
+- If total retry time (base × 2^n) exceeds the daemon's poll interval, the sleep
+  must be reduced or eliminated — prefer "skip this cycle, retry next" over
+  blocking this cycle.
+- Use `threading.Thread` for long-running network calls rather than blocking the
+  cycle.
+
+```python
+# BAD  (unbounded sleep inside daemon cycle)
+def _call_with_backoff(self, adapter):
+    while True:
+        bars = adapter(...)
+        if not bars.is_empty():
+            return bars
+        wait = self._backoff.wait(source)  # may be 300 s
+        if wait is None:
+            break
+        time.sleep(wait)  # ← blocks the entire tick for up to 5 × 300 s
+
+# GOOD  (bounded retry; skip if next backoff exceeds cycle budget)
+def _call_with_backoff(self, adapter, cycle_budget_sec=5):
+    while True:
+        bars = adapter(...)
+        if not bars.is_empty():
+            return bars
+        wait = self._backoff.wait(source)
+        if wait is None or wait > cycle_budget_sec:
+            break  # skip to next cycle rather than block this one
+        time.sleep(wait)
+```
+
+---
+
+### R18 — All writes to money-rail data files must be atomic (temp file + rename)
+**Prevents:** L5 — `_merge_write` wrote directly to `data.parquet`. A crash
+mid-write truncates the symbol's entire OHLCV history — the exact corruption the
+merge wrapper was designed to prevent.
+
+**How:** Write to a temp file in the **same directory**, then `os.replace()`.
+Same-directory rename is atomic on POSIX (this codebase runs on POSIX only).
+Always clean up the temp file on failure.
+
+```python
+# BAD  (non-atomic)
+combined.write_parquet(str(file_path))  # crash mid-write → corrupted file
+
+# GOOD  (atomic)
+tmp_fd, tmp_path_str = tempfile.mkstemp(dir=str(partition_dir), suffix=".parquet")
+os.close(tmp_fd)  # mkstemp opens in 'w+b'; polars will overwrite
+try:
+    combined.write_parquet(tmp_path_str)
+    os.replace(tmp_path_str, str(file_path))  # atomic on POSIX
+except Exception:
+    try:
+        Path(tmp_path_str).unlink(missing_ok=True)
+    except OSError:
+        pass
+    raise
+```
+
+> **Check:** Any function that writes a data file that a trading decision depends on
+> must use this pattern. grep for `write_parquet\|write_csv\|to_parquet` and verify
+> each is behind a temp-file rename.
+
+---
+
+### R19 — Retry/backoff counters must reset when the governing circuit closes
+**Prevents:** L6 — After the circuit breaker opened and cooled down, the backoff
+retry counter (`_attempt[source]`) stayed at `max_retries`. The next call to
+`wait()` immediately returned `None` again, re-opening the circuit. The source
+was permanently dead until process restart.
+
+**How:** Any stateful retry mechanism that tracks attempt counts across cycles
+must have a `reset_source()` call when the circuit recloses. The circuit
+breaker's `_circuit_open()` method is the natural place to call it.
+
+```python
+# BAD  (counter persists after cooldown)
+def _record_failure(self, source):
+    self._circuit_failures[source] += 1
+    if ...:  # open circuit
+        self._circuit_cooldown_until[source] = _now() + timedelta(...)
+    # backoff counter NOT cleared → source dead after cooldown expires
+
+# GOOD  (counter resets when circuit recloses)
+def _circuit_open(self, source) -> bool:
+    cooldown = self._circuit_cooldown_until.get(source)
+    if cooldown is None:
+        return False
+    if _now_utc() < cooldown:
+        return True
+    # Circuit reclosed — clear cooldown AND reset backoff
+    del self._circuit_cooldown_until[source]
+    self._backoff.reset_source(source)
+    return False
+```
+
+---
+
+### R20 — Gates that track "last successful operation" must be consumed on success only, not on failure
+**Prevents:** L7 — `_can_fetch()` was called before the fetch attempt. If the
+fetch failed, the symbol's last-fetched time was still updated, preventing any
+retry until the interval elapsed. The symbol was skipped for an entire interval
+on a transient failure.
+
+**How:** The interval gate records the time of a **successful** fetch. A failed
+fetch does not update the gate — the symbol is eligible for immediate retry
+in the same cycle (subject to backoff and circuit breaker).
+
+```python
+# BAD  (gate consumed before attempt)
+def _fetch_symbol(symbol):
+    if not _can_fetch(symbol, interval):  # ← consumed even if fetch fails
+        return None
+    bars = _call_adapter(symbol)
+    if bars.is_empty():
+        return None  # symbol can't retry until interval elapses
+    return bars
+
+# GOOD  (gate consumed only on success)
+def _fetch_symbol(symbol):
+    if not _can_fetch(symbol, interval):  # only consumed on success below
+        return None
+    bars = _call_adapter(symbol)
+    if bars.is_empty():
+        return None  # symbol can retry in this same cycle (backoff)
+    _record_fetch_time(symbol)  # ← gate consumed here, on success
+    return bars
+```
+
+---
+
+### R21 — Every item in a design decision log (§10 or equivalent) must have a corresponding code change before the PR is marked done
+**Prevents:** L4 — Stooq was listed as the equities fallback in §10 of the spec,
+and appeared in the summary. The `_ADAPTER_REGISTRY` still showed
+`(ccxt, ccxt)` for crypto and `(yfinance, yfinance)` for equities. No stooq
+code existed. The gap was invisible because there were no tests.
+
+**How:** A design decision is not done until the code implements it. Use a
+checklist in the PR description:
+
+```
+- [ ] §10 item: Cadence (daily vs intraday) → implemented in config.yaml
+- [ ] §10 item: Stooq fallback → implemented in live_feed.py:_fetch_stooq
+- [ ] §10 item: Equities enable gate → implemented in daemon.py:run_cycle
+```
+
+Before marking a task done, grep the codebase for each spec item. If the string
+does not appear in the code, the item is not implemented.
+
+---
+
+### R22 — Every change must be verified with empirical proof before completion
+**Prevents:** Silently shipping mathematically broken risk logic or blocking I/O that
+degrades performance under load. Assumptions of correctness are the primary source of
+regressions.
+
+**How:** A task is not complete until it has been **proven** correct through executable logic:
+1. **New Features:** Must include at least one new passing unit test or integration test.
+2. **Bug Fixes:** Must include a reproduction script or test case that fails without the fix
+   and passes with it.
+3. **Performance Fixes:** Must include a benchmark or log-based proof of reduced latency/resource usage.
+
+Every final report to the user must cite the specific test file or shell command output that
+serves as the **executable proof** of the work.
+
+```bash
+# Example: Prove the fix for divide-by-zero in risk.py
+uv run pytest tests/test_risk_primitives.py -k "test_zero_vol"
+```
+
+---
+
 ## Pre-commit Verification
 
 Run these before marking any PR or task done:

@@ -198,7 +198,7 @@ def ingest_yfinance_news(symbols: list[str]) -> int:
     """Ingest real news from Yahoo Finance for the given symbols."""
     import yfinance as yf  # deferred: ~2s import, only needed for live news
     items = []
-    
+
     for symbol in symbols:
         try:
             # Map canonical symbols (BTC/USDT -> BTC-USD for yfinance)
@@ -206,19 +206,19 @@ def ingest_yfinance_news(symbols: list[str]) -> int:
             if "/" in symbol:
                 base, quote = symbol.split("/")
                 yf_symbol = f"{base}-{quote}"
-                
+
             ticker = yf.Ticker(yf_symbol)
             news = ticker.news
             if not news:
                 continue
-                
+
             for article in news:
                 # Handle varying yfinance news format responses
                 content = article.get("content", article)
                 title = content.get("title", "")
                 if not title:
                     continue
-                    
+
                 pub_date = content.get("pubDate", "")
                 if pub_date:
                     try:
@@ -227,9 +227,9 @@ def ingest_yfinance_news(symbols: list[str]) -> int:
                         ts = datetime.datetime.now(datetime.UTC)
                 else:
                     ts = datetime.datetime.now(datetime.UTC)
-                
+
                 body = content.get("summary", "") or content.get("previewUrl", "")
-                
+
                 items.append({
                     "symbol": symbol,
                     "timestamp_utc": ts,
@@ -239,54 +239,5 @@ def ingest_yfinance_news(symbols: list[str]) -> int:
                 })
         except Exception as e:
             logger.warning("Failed to fetch yfinance news for %s: %s", symbol, e)
-            
+
     return ingest_news_batch(items, source="yfinance")
-
-
-# ---------------------------------------------------------------------------
-# Simulated source (development / offline testing)
-# ---------------------------------------------------------------------------
-
-def ingest_simulated_news(
-    symbols: list[str],
-    n_items: int = 10,
-    start: datetime.datetime | None = None,
-) -> int:
-    """Ingest ``n_items`` simulated news items for the given symbols.
-
-    This is for development and offline testing only. It generates plausible-looking
-    headlines with no actual market relevance.
-    """
-    import random
-
-    start = start or datetime.datetime.now(datetime.UTC)
-    rng = random.Random(42)  # deterministic for reproducibility
-
-    templates = [
-        "{sym} sees increased institutional interest amid regulatory clarity",
-        "{sym} trading volume surges on new exchange listing",
-        "{sym} network upgrade proposal divides developer community",
-        "{sym} correlation with equity markets reaches 6-month high",
-        "{sym} futures open interest hits record levels",
-        "{sym} on-chain metrics show distribution phase",
-        "{sym} protocol upgrade goes live, DeFi TVL jumps",
-        "{sym} ETF flows reverse after three weeks of inflows",
-        "{sym} volatility regime shift signals potential trend change",
-        "{sym} miner outflows spike to 12-month high",
-    ]
-
-    items = []
-    for i in range(n_items):
-        sym = rng.choice(symbols)
-        headline = rng.choice(templates).format(sym=sym)
-        body = f"Full article body for {sym}: {headline}. " * 3
-        ts = start + datetime.timedelta(hours=i)
-        items.append({
-            "symbol": sym,
-            "timestamp_utc": ts,
-            "as_of": ts,
-            "headline": headline,
-            "body": body,
-        })
-
-    return ingest_news_batch(items, source="simulated")

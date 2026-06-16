@@ -259,12 +259,18 @@ def test_oms_rejects_when_every_attempt_times_out(tmp_path: Path):
     # Venue sleeps longer than the per-attempt timeout on every attempt.
     venue = _StubVenue(sleep_for=0.3)
     oms = OMS(tmp_path)
-    order = oms.submit(
+    oms.submit(
         run_id="r1", venue=venue, client_order_id="slow-1",
         symbol="BTC/USDT", side="buy", notional=100.0,
         max_attempts=2, timeout_sec=0.05,  # type: ignore[arg-type]
     )
-    assert order.status == "rejected"
+    oms.shutdown()
+    import duckdb
+    with duckdb.connect(str(oms._db), read_only=True) as con:
+        status = con.execute(
+            "SELECT status FROM oms_ledger WHERE client_order_id = 'slow-1'"
+        ).fetchone()[0]
+    assert status == "rejected"
     # Every one of the bounded attempts was made.
     assert venue.place_calls == 2
 
@@ -275,12 +281,18 @@ def test_oms_kill_switch_gates_submission(tmp_path: Path):
     ks = KillSwitch()
     ks.trip("manual halt")
     oms = OMS(tmp_path)
-    order = oms.submit(
+    oms.submit(
         run_id="r1", venue=venue, client_order_id="gated-1",
         symbol="BTC/USDT", side="buy", notional=100.0,
         kill_switch=ks,
     )
-    assert order.status == "rejected"
+    oms.shutdown()
+    import duckdb
+    with duckdb.connect(str(oms._db), read_only=True) as con:
+        status = con.execute(
+            "SELECT status FROM oms_ledger WHERE client_order_id = 'gated-1'"
+        ).fetchone()[0]
+    assert status == "rejected"
     # The venue's place_order was never called: no fill, no order recorded.
     assert venue.place_calls == 0
     assert "gated-1" not in venue.orders
@@ -292,10 +304,16 @@ def test_oms_submits_to_venue_when_kill_switch_clear(tmp_path: Path):
     venue = PaperVenue(cost_model=cost, initial_cash=10_000.0)
     ks = KillSwitch()
     oms = OMS(tmp_path)
-    order = oms.submit(
+    oms.submit(
         run_id="r1", venue=venue, client_order_id="ok-1",
         symbol="BTC/USDT", side="buy", notional=100.0,
         kill_switch=ks,
     )
-    assert order.status == "open"
+    oms.shutdown()
+    import duckdb
+    with duckdb.connect(str(oms._db), read_only=True) as con:
+        status = con.execute(
+            "SELECT status FROM oms_ledger WHERE client_order_id = 'ok-1'"
+        ).fetchone()[0]
+    assert status == "open"
     assert "ok-1" in venue.orders

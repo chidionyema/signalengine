@@ -349,7 +349,7 @@ def run_e2e(final_eval: bool = False) -> Signal | None:
 
     modelled_cost = sum(modelled_costs_list)
     realised_cost = sum(realised_costs_list)
-    
+
     paper_metrics = compute_metrics(np.array(paper_returns))
     paper_forward_return = paper_metrics.get("sharpe", 0.0)
 

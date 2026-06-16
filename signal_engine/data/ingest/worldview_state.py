@@ -115,14 +115,18 @@ CREATE INDEX IF NOT EXISTS idx_wv_as_of ON worldview_state (as_of, symbol);
 """
 
 
+_CHECKED_PATHS: set[Path] = set()
+
 def _ensure_schema(path: Path) -> None:
-    # Only open DuckDB if the file is missing. Once created, the schema is permanent.
-    # This eliminates ~100ms of DuckDB connect overhead per call on the hot path.
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with duckdb.connect(str(path)) as con:
-            con.execute(_SCHEMA)
-            con.execute(_SCHEMA_INDEX)
+    """Ensure worldview_state tables exist. Optimized to skip check after first call per path."""
+    if path in _CHECKED_PATHS:
+        return
+
+    from signal_engine.obs._dbio import ensure_schema
+    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_schema(path, _SCHEMA)
+    ensure_schema(path, _SCHEMA_INDEX)
+    _CHECKED_PATHS.add(path)
 
 
 # ---------------------------------------------------------------------------
@@ -177,17 +181,17 @@ def write_worldview(
     model: str = "unknown",
 ) -> None:
     """Write one worldview row idempotently (INSERT OR REPLACE on primary key)."""
+    from signal_engine.obs._dbio import write_with_retry
     path = _cache_path()
     _ensure_schema(path)
 
     now = datetime.datetime.now(datetime.UTC)
-    theme = WorldviewRow.validate_theme(theme)
-    macro_regime = WorldviewRow.validate_regime(macro_regime)
-    # Normalise tz-aware datetimes to naive UTC for DuckDB storage
+    theme_val = WorldviewRow.validate_theme(theme)
+    regime_val = WorldviewRow.validate_regime(macro_regime)
     as_of_naive = _naive_utc(as_of)
     now_naive = _naive_utc(now)
 
-    with duckdb.connect(str(path)) as con:
+    def _insert(con):
         con.execute(
             """
             INSERT OR REPLACE INTO worldview_state
@@ -200,21 +204,23 @@ def write_worldview(
                 as_of_naive,
                 float(sentiment),
                 float(confidence),
-                theme,
+                theme_val,
                 narrative_shift,
                 shift_reason,
-                macro_regime,
+                regime_val,
                 summary_dense,
                 model,
                 now_naive,
             ],
         )
+    write_with_retry(path, _insert)
 
 
 def write_worldview_batch(rows: list[dict[str, Any]]) -> int:
     """Write multiple worldview rows in one transaction. Returns row count."""
     if not rows:
         return 0
+    from signal_engine.obs._dbio import write_with_retry
     path = _cache_path()
     _ensure_schema(path)
 
@@ -236,7 +242,7 @@ def write_worldview_batch(rows: list[dict[str, Any]]) -> int:
             now_naive,
         ))
 
-    with duckdb.connect(str(path)) as con:
+    def _insert_batch(con):
         con.executemany(
             """
             INSERT OR REPLACE INTO worldview_state
@@ -246,6 +252,7 @@ def write_worldview_batch(rows: list[dict[str, Any]]) -> int:
             """,
             params,
         )
+    write_with_retry(path, _insert_batch)
     return len(params)
 
 

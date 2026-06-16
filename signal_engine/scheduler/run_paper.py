@@ -431,7 +431,7 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
             continue
         panel = pl.concat(list(frames_in_scope.values()))
         as_of_max = cast(datetime.datetime, panel["timestamp_utc"].max())
-        
+
         scope_feats = {}
         for name in registry.all_names():
             strat = registry.get(name)

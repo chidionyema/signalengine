@@ -1,5 +1,6 @@
 import logging
 from dataclasses import dataclass
+from pathlib import Path
 
 from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.venue import ExecutionVenue
@@ -75,22 +76,62 @@ def detect_overfit(
     paper_forward_return: float,
 ) -> float:
     """
-    Seed for overfit detector.
-    Compares paper-forward P&L to backtest expectation.
-    Returns tracking ratio.
+    Tracking Ratio = Realised Paper Return / Backtest Expectation.
+    Returns tracking ratio. 0.8-1.2 is the target band.
     """
-    if backtest_expected_return == 0:
-        return 0.0
+    if abs(backtest_expected_return) < 1e-9:
+        return 1.0 if abs(paper_forward_return) < 1e-9 else 0.0
 
     tracking_ratio = paper_forward_return / backtest_expected_return
 
     logger = logging.getLogger("recon")
-    logger.info(f"Overfit check. Tracking Ratio: {tracking_ratio}")
+    logger.info(f"Overfit check. Tracking Ratio: {tracking_ratio:.4f}")
 
-    if tracking_ratio < 0.5:
-        logger.warning(f"Potential overfit. Tracking ratio low: {tracking_ratio}")
+    # The band check only means something once there is a realised forward return
+    # to compare. Early in a run paper_forward_return is ~0 (no closed forward P&L
+    # yet) while the backtest expectation is a small non-zero placeholder, so the
+    # ratio is trivially ~0 and outside the band on EVERY cycle — that is noise,
+    # not an overfit signal. Only warn when both sides carry real signal.
+    if abs(paper_forward_return) < 1e-9:
+        logger.debug("Tracking ratio not yet meaningful (no realised forward return)")
+    elif tracking_ratio < 0.8 or tracking_ratio > 1.2:
+        logger.warning(f"Tracking ratio outside [0.8, 1.2] band: {tracking_ratio:.4f}")
 
     return tracking_ratio
+
+
+class ShadowTracker:
+    def __init__(self, store_path: Path):
+        self._db = store_path / "shadow_tracking.duckdb"
+        self._ensure_schema()
+
+    def _ensure_schema(self):
+        from signal_engine.obs._dbio import ensure_schema
+        ensure_schema(
+            self._db,
+            "CREATE TABLE IF NOT EXISTS shadow_tracking ("
+            "ts TIMESTAMP, strategy_name VARCHAR, backtest_expected DOUBLE, "
+            "paper_actual DOUBLE, tracking_ratio DOUBLE, PRIMARY KEY (ts, strategy_name)"
+            ");"
+        )
+
+    def record(self, strategy_name: str, expected: float, actual: float):
+        import datetime
+
+        from signal_engine.obs._dbio import write_with_retry
+        if abs(expected) < 1e-9:
+            ratio = 1.0 if abs(actual) < 1e-9 else 0.0
+        else:
+            ratio = actual / expected
+
+        now = datetime.datetime.now(datetime.UTC)
+        write_with_retry(
+            self._db,
+            lambda con: con.execute(
+                "INSERT OR REPLACE INTO shadow_tracking VALUES (?, ?, ?, ?, ?)",
+                [now, strategy_name, expected, actual, ratio]
+            )
+        )
 
 
 def run_full_reconciliation(

@@ -1,142 +1,154 @@
 # Live OHLCV Feed Ingest — Specification
 
-**Status**: designed, not built. Open decisions in §10 require user call before implementation.
-
----
-
-## §0. The Cadence Trap (read first)
-
-Strategies are fit on daily bars (`universe.bar: 1d`, 1991 bars BTC/ETH/SOL from 2021). A daily bar closes once per day. With a 60-second daemon cycle, `runner.tick()` polls `read_ohlcv_many(symbols, as_of=now)` — it sees at most one new bar per day.
-
-This is **correct**, but watching a live demo do nothing for 24 hours is unsatisfying. Two paths:
-
-- **Daily path** (`1d`): Realistic production cadence. One decision per symbol per day. `runner.tick()` returns early with `n_orders=0` when no new bar has closed. Correct but slow to observe.
-- **Intraday path** (`1m`/`1h` via ccxt/Binance): Crypto trades 24/7. Watch real decisions form in minutes. Same strategy logic, faster feedback loop.
-
-The architecture below supports both via `config.yaml`. The intraday path is the recommended demo path. Only `config.yaml` changes between them.
+**Status**: built and tested. Implementation in `signal_engine/data/live_feed.py`.
+Integration in `daemon.py:run_cycle` (live ingest before `runner.tick()`).
 
 ---
 
 ## §1. Goal and Non-Goal
 
 ### Goal
-During `run_cycle`, write fresh closed OHLCV bars to `data_store` so that the immediately following `runner.tick()` (run_forward.py:335) sees genuinely new bars and produces signals.
+During `run_cycle`, write fresh closed OHLCV bars to `data_store` so that the immediately following `runner.tick()` sees genuinely new bars and produces signals.
 
 ### Non-Goals
-- Historical backfill (already handled by `run_basket` + `run_forward.warmup()`).
-- Order-book / trade ticks (spec v2).
-- Any API key dependency (zero-budget constraint holds throughout).
+- Historical backfill (handled by `run_basket` + `run_forward.warmup()`).
+- Order-book / trade ticks.
+- Any API key dependency (zero-budget constraint throughout).
 
 ---
 
 ## §2. Integration Point
 
-In `daemon.py:run_cycle()`, insert one call before `runner.tick()`:
+In `daemon.py:run_cycle()`, one call before `runner.tick()`:
 
 ```python
-# daemon.py ~line 178
+# daemon.py ~run_cycle()
 if settings.live_feed.enabled:
-    live_feed.poll(universe, settings.live_feed)
+    if _live_feed_ingestor is None:
+        _live_feed_ingestor = LiveFeedIngestor(settings.live_feed)
+    feed_result = _live_feed_ingestor.poll(_universe())
 ```
 
-`universe` is the same `[(symbol, asset_class), ...]` list already built in `run_cycle` from config. Zero change to `runner.tick()` itself — it already polls `read_ohlcv_many` correctly.
+`_universe()` is the same `[(symbol, asset_class), ...]` list already built from config. Zero change to `runner.tick()`.
 
 ---
 
 ## §3. Architecture — `LiveFeedIngestor`
 
 ```
-LiveFeedIngestor.poll(universe, config)
+LiveFeedIngestor.poll(universe)
 │
 ├── for (symbol, asset_class) in universe:
 │   │
-│   ├── if not _can_fetch(symbol, asset_class, config):
-│   │       log_skipped(symbol, "min_interval_not_elapsed")
-│   │       continue
+│   ├── _can_fetch(symbol, asset_class, interval_sec)  # per-symbol gate
+│   │       if False: return FetchFailure("min_interval_not_elapsed")
 │   │
-│   ├── adapter = ADAPTER_REGISTRY[asset_class]
+│   ├── _circuit_open(source)                           # circuit breaker gate
+│   │       if True: _record_failure(); return FetchFailure("circuit open")
 │   │
-│   ├── raw_bars = adapter.fetch_recent(symbol, config.timeframe, lookback=config.lookback_bars)
+│   ├── bars = _call_with_backoff(primary_adapter)     # retry with backoff
 │   │
-│   ├── validated = _validate_schema(raw_bars)        # §6
+│   ├── if bars.empty and fallback != primary:
+│   │       bars = _call_with_backoff(fallback_adapter)
 │   │
-│   ├── closed = _drop_forming_bar(validated)       # §4 — non-negotiable
+│   ├── if bars.empty: _record_failure(); return FetchFailure("all adapters")
 │   │
-│   ├── if closed.is_empty():
-│   │       continue                               # no new closed bar this cycle
+│   ├── _drop_forming_bar(bars)                        # §5 — non-negotiable
 │   │
-│   └── _merge_write(symbol, asset_class, closed)   # §5 — idempotent, never truncates
+│   ├── _validate_schema(bars)                           # §6
+│   │
+│   └── _merge_write(symbol, asset_class, bars)        # §7 — atomic
 │
-└── return FeedResult(n_fetched=N, n_written=N, n_skipped=N, failures=[...])
+└── return FeedResult(n_fetched, n_written, n_skipped_interval, failures)
 ```
 
-### Adapter registry (mirrors existing ingest functions — no new API clients)
+### Adapter registry
 
-| asset_class | Primary adapter | Fallback adapter |
+| asset_class | Primary | Fallback |
 |---|---|---|
-| `crypto` | `ccxt_crypto.ingest_binance_ohlcv` | `ccxt_kraken.ingest_kraken_ohlcv` |
-| `us_equities` | `yfinance_equities.ingest_yfinance_ohlcv` | `stooq_equities.ingest_stooq_ohlcv` |
-| `forex` | `yfinance_macro.ingest_forex_ohlcv` | — |
-| `commodities` | `yfinance_macro.ingest_commodity_ohlcv` | — |
+| `crypto` | `_fetch_ccxt_crypto` (Binance) | `_fetch_yfinance` |
+| `us_equities` | `_fetch_yfinance` | `_fetch_stooq` |
+| `forex` | `_fetch_yfinance` | `_fetch_yfinance` (identity) |
+| `commodities` | `_fetch_yfinance` | `_fetch_yfinance` (identity) |
 
-Each adapter wraps the existing ingest function. The only new behavior is: recent-tail fetch + rate-limit governance + closed-bar filtering + merge-write. No new API client code.
+Source key used for circuit breaker: `ccxt.binance` for crypto, `yfinance.api` for others.
 
 ---
 
-## §4. Closed-Bar Rule (correctness — non-negotiable)
+## §4. Per-Symbol Interval Gate
 
-Exchanges return the currently-forming bar as the last row. Trading on it = lookahead + repainting.
+Prevents fetching faster than bar cadence. Tracks successful fetches only — failed fetches do **not** consume the gate (same symbol can retry in the same cycle).
 
-**Rule**: a bar is tradeable only when its close time is confirmed.
+```python
+# keyed by (symbol, asset_class), module-level dict
+_last_fetched: dict[tuple[str, str], datetime]
 
+def _can_fetch(symbol, asset_class, interval_sec) -> bool:
+    key = (symbol, asset_class)
+    last = _last_fetched.get(key, UTC_EPOCH)
+    if (now_utc() - last).total_seconds() < interval_sec:
+        return False
+    _last_fetched[key] = now_utc()
+    return True
 ```
-def _drop_forming_bar(bars: pl.DataFrame, timeframe: str) -> pl.DataFrame:
-    """Drop the last row if its close time is in the future."""
-    if bars.is_empty():
-        return bars
 
-    now_utc = datetime.datetime.now(datetime.UTC)
+Config (`config.yaml`):
+```yaml
+min_fetch_interval_sec:
+  crypto: 60       # Binance/Kraken; 1 tick/min
+  us_equities: 120
+  forex: 120
+  commodities: 120
+```
 
-    # Bar duration from config; default "1d" → 86400s
-    bar_duration = _timeframe_to_seconds(timeframe)
-    last_ts = bars["timestamp_utc"][-1]
+---
 
-    # Bar is forming if its close time > now
-    if last_ts + bar_duration > now_utc:   # type: ignore[operator]
-        bars = bars.head(-1)  # drop last row
+## §5. Closed-Bar Rule (correctness — non-negotiable)
 
+Exchanges return the currently-forming bar as the last row. Trading on it = lookahead + repainting. **Always drops the forming bar before any validation or write.**
+
+```python
+def _drop_forming_bar(bars, timeframe):
+    if bars.is_empty(): return bars
+    now_utc = _now_utc()
+    last_ts = _normalise_ts(bars["timestamp_utc"][-1])
+    close_time = last_ts + _timeframe_delta(timeframe)
+    if close_time > now_utc:
+        bars = bars.head(-1)
     return bars
 ```
 
-Test cases:
-1. Last bar closes exactly now → keep (close time == now)
-2. Last bar closes 1s in future → drop
-3. Last bar closed 1s ago → keep
-4. All bars are forming → return empty DataFrame (tick skips this symbol)
+**Timezone rule**: all timestamps normalized to UTC-aware before comparison. `_normalise_ts()` treats naive timestamps as UTC and converts any timezone to UTC.
 
 ---
 
-## §5. Write Path — CRITICAL finding on `write_ohlcv`
+## §6. Schema Validation
 
-**Finding**: `write_ohlcv` (store.py:44) writes the **entire** input DataFrame to `data.parquet`. A live ingest that passes the full 1991-bar history every cycle would rewrite ~6KB per symbol per tick — acceptable at 1/min, wasteful at 1/sec.
-
-**Required approach** — read existing tail, merge, write:
+Before merge-write, reject bars that fail OHLCV invariants:
 
 ```python
-def _merge_write(symbol: str, asset_class: str, new_bars: pl.DataFrame) -> None:
-    """
-    Read existing tail, merge new bars, deduplicate, write.
-    NEVER passes the full history to write_ohlcv — only the tail.
-    """
-    settings = get_settings()
-    store_path = settings.store_path
-    symbol_safe = symbol.replace("/", "-")
-    partition_dir = (
-        store_path
-        / "ohlcv"
-        / f"asset_class={asset_class}"
-        / f"symbol={symbol_safe}"
-    )
+required = {"symbol", "timestamp_utc", "open", "high", "low", "close", "volume"}
+bars.filter(
+    pl.col("high") >= pl.col("low"),
+    pl.col("close") >= pl.col("low"),
+    pl.col("close") <= pl.col("high"),
+    pl.col("volume") >= 0,
+    pl.col("timestamp_utc").is_not_null(),
+    pl.col("open").is_not_null(),
+    pl.col("close").is_not_null(),
+)
+```
+
+Failed validation → logged and skipped. Does **not** abort the cycle.
+
+---
+
+## §7. Atomic Merge-Write
+
+Never passes full history to `write_ohlcv`. Pattern: read tail → concat → dedup → write.
+
+```python
+def _merge_write(symbol, asset_class, new_bars, max_history=2000):
     file_path = partition_dir / "data.parquet"
 
     if file_path.exists():
@@ -145,226 +157,154 @@ def _merge_write(symbol: str, asset_class: str, new_bars: pl.DataFrame) -> None:
     else:
         combined = new_bars
 
-    # Deduplicate: keep last row per timestamp
     combined = (
-        combined
-        .sort("timestamp_utc")
-        .unique(subset=["timestamp_utc"], keep="last")
+        combined.sort("timestamp_utc")
+        .unique(subset=["timestamp_utc"], keep="last")  # dedup
     )
-
-    # Optional: trim very old history beyond max_history_bars (configurable)
-    max_history = settings.live_feed.max_history_bars  # e.g. 2000
     if combined.height > max_history:
         combined = combined.tail(max_history)
 
-    combined.write_parquet(str(file_path))
+    # Atomic write: temp file in same directory + os.replace (POSIX atomic)
+    tmp_fd, tmp_path = tempfile.mkstemp(dir=partition_dir, suffix=".parquet")
+    os.close(tmp_fd)
+    combined.write_parquet(tmp_path)
+    os.replace(tmp_path, file_path)
 ```
-
-**`max_history_bars`** in config caps storage growth: 2000 bars × 9 cols × 3 symbols = ~540KB per cycle worst-case. With the intraday path (`1m` bars = 1440/day), a 1-year history = ~525K rows — still fine for local parquet.
 
 ---
 
-## §6. Rate-Limit Governance
+## §8. Rate-Limit Governance
 
-Rate limits are per **source host**, not per symbol. A shared `RateLimiter` instance governs each source.
+### 8a. Per-source rate limits
 
-### 6a. Token bucket (per source)
-
-```python
-class RateLimiter:
-    def __init__(self, min_interval_sec: float, burst: int = 1):
-        self._interval = min_interval_sec
-        self._last_fetch: dict[str, datetime.datetime] = {}
-        self._lock = threading.Lock()
-
-    def can_fetch(self, source: str) -> bool:
-        with self._lock:
-            now = datetime.datetime.now(datetime.UTC)
-            last = self._last_fetch.get(source, datetime.datetime.min)
-            if (now - last).total_seconds() < self._interval:
-                return False
-            self._last_fetch[source] = now
-            return True
-```
-
-### 6b. Per-source limits
-
-| Source | Primary limit | Mechanism |
+| Source | Limit | Mechanism |
 |---|---|---|
-| ccxt/Binance public REST | ~1200/min (weight-based) | `enableRateLimit=True` in ccxt; per-symbol interval gate |
-| ccxt/Kraken | ~60/min | Same as above |
-| yfinance | ≤1 req/2s | Token bucket |
-| stooq | ≤1 req/5s | Token bucket |
+| ccxt/Binance | ~1200 weight units/min | `enableRateLimit=True` in ccxt |
+| yfinance | ≤1 req/2s | Per-symbol interval gate |
+| stooq | ≤1 req/5s | Per-symbol interval gate |
 
-### 6c. Exponential backoff (on HTTP 429, 5xx, network error)
+### 8b. Exponential backoff (on empty adapter response)
 
 ```python
 class Backoff:
-    def __init__(self, base_sec: float = 2.0, cap_sec: float = 300.0, max_retries: int = 5):
-        self.base = base_sec
-        self.cap = cap_sec
-        self.max_retries = max_retries
-        self._attempt: dict[str, int] = defaultdict(int)
-
-    def backoff(self, source: str) -> float | None:
-        """Return seconds to wait, or None if exhausted."""
-        n = self._attempt[source]
-        if n >= self.max_retries:
-            return None  # circuit open
-        wait = min(self.base * (2 ** n), self.cap)
-        self._attempt[source] = n + 1
-        # Jitter: ±25%
-        return wait * random.uniform(0.75, 1.25)
+    def wait(source) -> float | None:
+        # Bounded retries per cycle; jitter ±25%; resets when circuit closes
 ```
 
-Honors `Retry-After` header when present. Falls through to fallback source (yfinance → stooq) after exhaustion.
+Honors `Retry-After` header when present. Exhaustion → `_record_failure()`.
 
-### 6d. Per-symbol min-fetch interval gate
+### 8c. Circuit breaker
 
-The daemon ticks every 60 seconds. A daily bar can only close once per day. The primary defense against bans:
+After `fail_threshold` consecutive failures, circuit opens. All symbols using that source are skipped for `cooldown_sec`.
+
+**Key semantics**:
+- Circuit is checked at **symbol-entry** in `_fetch_symbol` — blocks the **entire symbol** before any adapter runs.
+- Cooldown is set **synchronously** in `_record_failure` — visible to subsequent symbols in the same poll.
+- Backoff counter resets when circuit **recloses** (after cooldown expires).
+- Circuit-open skips are counted as **failures** (`n_failed`), not interval skips.
 
 ```python
-_last_fetched: dict[str, datetime.datetime] = {}  # keyed by (symbol, asset_class)
+def _record_failure(source):
+    with lock:
+        self._failures[source] += 1
+        if self._failures[source] >= threshold:
+            self._cooldown_until[source] = now_utc() + timedelta(cooldown_sec)
+            self._backoff.reset_source(source)
 
-def _can_fetch(symbol: str, asset_class: str, config) -> bool:
-    key = (symbol, asset_class)
-    interval = config.min_fetch_interval_sec.get(asset_class, 60)
-    last = _last_fetched.get(key, datetime.datetime.min)
-    elapsed = (datetime.datetime.now(datetime.UTC) - last).total_seconds()
-    if elapsed < interval:
+def _circuit_open(source) -> bool:
+    now = now_utc()
+    with lock:
+        cooldown = self._cooldown_until.get(source)
+        if cooldown is None: return False
+        if now < cooldown: return True   # circuit open
+        # reclosed — clear state and reset backoff
+        del self._cooldown_until[source]
+        self._backoff.reset_source(source)
         return False
-    _last_fetched[key] = datetime.datetime.now(datetime.UTC)
-    return True
 ```
 
-This means **most ticks make zero network calls** — the feed sleeps between bar closes.
-
-### 6e. Circuit breaker
-
-After `config.breaker.fail_threshold` consecutive failures for a source, skip that source for `config.breaker.cooldown_sec` seconds. Log loudly (not silently):
-
-```python
-logger.warning(
-    "Circuit open for %s (%s failures). Falling back to %s for %.0fs.",
-    source, n_failures, fallback, cooldown_sec
-)
+Config:
+```yaml
+backoff:
+  base_sec: 2
+  cap_sec: 300
+  max_retries: 5
+breaker:
+  fail_threshold: 4
+  cooldown_sec: 600
 ```
 
 ---
 
-## §7. Schema Validation (reject bad bars before writing)
-
-Before merge, validate each bar:
-
-```python
-def _validate_schema(bars: pl.DataFrame) -> pl.DataFrame | None:
-    required = {"symbol", "timestamp_utc", "open", "high", "low", "close", "volume"}
-    if not required.issubset(set(bars.columns)):
-        return None  # reject
-
-    bars = bars.filter(
-        (pl.col("high") >= pl.col("low")),
-        (pl.col("close") >= pl.col("low")),
-        (pl.col("close") <= pl.col("high")),
-        (pl.col("volume") >= 0),
-        pl.col("timestamp_utc").is_not_null(),
-    )
-
-    # Reject NaN/None prices
-    bars = bars.filter(
-        pl.col("open").is_not_null(),
-        pl.col("close").is_not_null(),
-    )
-    return bars
-```
-
-A bar failing validation is **logged and skipped** — it does not abort the cycle. The trading loop degrades gracefully to "no new bar → no trade."
-
----
-
-## §8. Config Additions (config.yaml)
+## §9. Config (`config.yaml`)
 
 ```yaml
 live_feed:
-  enabled: false                    # off by default; opt-in per §10
-  timeframe: "1d"                  # "1d" = daily (production); "1h"/"1m" = intraday (demo)
-  lookback_bars: 5                 # recent tail only; merged before write (§5)
-  max_history_bars: 2000           # cap storage growth
+  enabled: false           # off by default; flip after §10 review
+  timeframe: "1h"         # 1m/1h for demo; 1d for daily production
+  lookback_bars: 5        # recent tail only; merged before write
+  max_history_bars: 2000  # cap storage growth
 
-  min_fetch_interval_sec:          # per asset_class throttle floor (§6d)
-    crypto: 60                     # Binance/Kraken; 1 tick/min is fine
-    us_equities: 120              # market-hours only; 2 ticks/min
+  min_fetch_interval_sec:
+    crypto: 60
+    us_equities: 120
     forex: 120
     commodities: 120
 
   backoff:
-    base_sec: 2                   # exponential backoff base
-    cap_sec: 300                  # 5-minute cap
-    max_retries: 5                # then circuit breaker opens
+    base_sec: 2
+    cap_sec: 300
+    max_retries: 5
 
   breaker:
-    fail_threshold: 4             # consecutive failures before circuit opens
-    cooldown_sec: 600             # 10-minute cooldown
+    fail_threshold: 4
+    cooldown_sec: 600
 ```
+
+Cadence: change `timeframe` only — `1d` for daily production, `1h`/`1m` for intraday demo.
 
 ---
 
-## §9. Health Surface
+## §10. Enabling the Feed
 
-`run_cycle` returns a `FeedResult` that the daemon logs and surfaces in the heartbeat:
+**§10a. Cadence**: set `timeframe` in config.yaml.
+- `1d` — daily production. One poll/day. `runner.tick()` sees ≤1 new bar/day. **Correct but slow to observe.**
+- `1h` — intraday demo. Binance provides free OHLCV at `1h` without API keys.
 
-```
-LiveFeed: fetched=N, written=N, skipped=N, failed=[{symbol, reason}, ...]
-```
-
-A non-zero `failed` count triggers a WARNING log — never silent failure. The heartbeat also records this into `obs.duckdb`.
-
----
-
-## §10. Open Decisions (require user call — do not build until resolved)
-
-### 10a. Cadence: daily vs intraday
-- **Daily** (`timeframe: "1d"`): Realistic production path. One decision/symbol/day. `runner.tick()` correctly returns `n_orders=0` most cycles. Correct but slow to observe.
-- **Intraday** (`timeframe: "1h"`): Recommended for demo. Binance/ccxt provides free OHLCV at `1h` without API keys. Same strategy logic. Config change only — no code change.
-- **Recommendation**: intraday for demo, daily preserved as production config. Both via same `live_feed` path.
-
-### 10b. Equities fallback: yfinance + stooq, or stooq-only?
-- **yfinance + stooq**: yfinance has intraday (1m, last 7 days); stooq is EOD only but IP-bans less aggressively.
-- **stooq-only**: No API key, cannot ban IP, but no intraday for equities. Fallback only.
-- **Recommendation**: yfinance primary, stooq fallback. Implement stooq adapter when yfinance 429s.
-
-### 10c. Enable flag
-- `live_feed.enabled: false` by default (current safe behavior).
-- Gate the flag flip on the OMS founder-fence review (parallel workstream).
-- When enabled with `timeframe: "1h"`, the intraday demo path is live immediately — no other changes required.
+**§10b. Enable flag**: flip `live_feed.enabled: true` in config.yaml.
+- Gate on OMS founder-fence review before `enabled: true` in production.
 
 ---
 
-## §11. Test Plan (when built)
+## §11. Test Coverage
 
-All tests use mocked HTTP responses — hermetic, no ambient network dependency.
+All tests are hermetic — mocked HTTP at the adapter layer, no network, no ambient key dependency. Run with:
 
-### Unit tests
+```bash
+pytest tests/test_live_feed.py -v
+```
 
-| Test | Input | Expected |
-|---|---|---|
-| `_drop_forming_bar` | Last bar closes 1s in future | Last bar removed |
-| `_drop_forming_bar` | All bars closed | All bars kept |
-| `_validate_schema` | `high < low` | Bar rejected → None |
-| `_validate_schema` | Valid bar | Bar passed through |
-| Rate limiter | Two calls within interval | Second rejected |
-| Backoff | 429 response × 5 | Exponential wait, then None |
-| Circuit breaker | 4 failures | Source skipped, fallback used |
-| `_can_fetch` | Symbol fetched 30s ago, interval=60s | False |
-| `_can_fetch` | Symbol fetched 120s ago, interval=60s | True |
-| `_merge_write` | Existing 100 rows + 5 new (1 dup) | 104 rows written |
+**53 tests covering:**
+- Timezone normalization (R15)
+- Closed-bar filter
+- Schema validation
+- Atomic merge-write (new file, merge, dedup, max_history cap)
+- Per-symbol interval gate
+- Backoff (exponential, jitter, retry exhaustion)
+- Circuit breaker (opens after threshold, cooldown, reclose, backoff reset)
+- All three adapters: CCXT, yfinance (daily/intraday), stooq
+- End-to-end poll with multiple symbols
 
-### Integration tests (mocked adapters)
+---
 
-| Test | Setup | Expected |
-|---|---|---|
-| New closed bar arrives | Mock adapter returns 1 new closed bar | Bar written; tick() sees exactly 1 new bar |
-| Only forming bar arrives | Mock adapter returns 1 forming bar | No bar written; tick() sees 0 new bars |
-| Adapter returns 429 | Retry → fallback succeeds | Fallback bar written |
-| Adapter exhausted | All sources fail | Cycle completes; warning logged; tick() runs |
-| `_merge_write` idempotency | Same bar written twice | 1 row (deduped by timestamp) |
+## Appendix: Known Behaviors
+
+1. **Circuit-open = failure, not interval-skip**: When the circuit blocks a symbol, it calls `_record_failure()` and returns a `FetchFailure`. This is counted in `n_failed`, not `n_skipped_interval`. Only the interval gate produces `n_skipped_interval`.
+
+2. **One FetchFailure per symbol**: `_fetch_symbol` returns exactly one `FetchFailure` regardless of how many internal `_record_failure` calls fired. So `n_failed` = number of symbols that failed.
+
+3. **Fallback skipped when same as primary**: If `fallback is primary`, the fallback branch is skipped entirely. For `forex` and `commodities`, both adapters are `yfinance`.
+
+4. **`datetime.timezone.utc` required**: Python 3.10 compatible. Do not use `datetime.UTC` (added in 3.11).
+
+5. **`_now_utc()` is project-wide "now"**: Used everywhere UTC-aware timestamps are needed. Patching target for tests: `signal_engine.data.live_feed._now_utc`.

@@ -109,6 +109,8 @@ def _gemini_call(
     max_tokens: int = 512,
 ) -> tuple[dict[str, Any], int, int]:
     """Call Google Gemini API. Returns (parsed_json, n_in_tokens, n_out_tokens)."""
+    import re
+
     import google.genai as genai
 
     client = genai.Client(api_key=api_key)
@@ -123,6 +125,12 @@ def _gemini_call(
     text = response.text.strip()
     n_in = 0  # Gemini doesn't expose token counts in the same way; estimate
     n_out = len(text.split())
+
+    # Try to extract JSON from markdown fences if present
+    json_match = re.search(r"```(?:json)?(.*?)```", text, re.DOTALL)
+    if json_match:
+        text = json_match.group(1).strip()
+
     try:
         return json.loads(text), n_in, n_out
     except json.JSONDecodeError:
@@ -168,8 +176,8 @@ CREATE TABLE IF NOT EXISTS worldview_rolling (
 
 
 def _ensure_rolling_schema(path: Path) -> None:
-    with duckdb.connect(str(path)) as con:
-        con.execute(_ROLLING_SCHEMA)
+    from signal_engine.obs._dbio import ensure_schema
+    ensure_schema(path, _ROLLING_SCHEMA)
 
 
 def _append_rolling_headlines(
@@ -179,14 +187,17 @@ def _append_rolling_headlines(
     headlines: list[str],
 ) -> None:
     """Append new headlines to the rolling list for a symbol."""
+    from signal_engine.obs._dbio import write_with_retry
     _ensure_rolling_schema(path)
     now = datetime.datetime.now(datetime.UTC)
     params = [(symbol, as_of, h, now) for h in headlines]
-    with duckdb.connect(str(path)) as con:
+
+    def _insert(con):
         con.executemany(
             "INSERT OR IGNORE INTO worldview_rolling VALUES (?, ?, ?, ?)",
             params,
         )
+    write_with_retry(path, _insert)
 
 
 def _read_rolling_headlines(
@@ -197,6 +208,7 @@ def _read_rolling_headlines(
     """Read the most recent N headlines for a symbol."""
     if not path.exists():
         return []
+    # Reads can use plain connect, but let's be safe with retry if it's locked by a writer
     with duckdb.connect(str(path), read_only=True) as con:
         rows = con.execute(
             """
@@ -309,7 +321,6 @@ Be concise and deterministic. Return only valid JSON."""
             logger.info("no ANTHROPIC_API_KEY; skipping hourly worldview build")
             return {"n_processed": 0, "n_written": 0, "errors": ["no API key"]}
 
-        from signal_engine.config import get_settings
         s = get_settings()
         cache_path = s.repo_root / s.llm.cache_path
 
@@ -366,6 +377,16 @@ Be concise and deterministic. Return only valid JSON."""
                 shift_reason = str(parsed.get("shift_reason", ""))
                 macro_regime = latest.macro_regime if latest else "NEUTRAL"
 
+                if shift:
+                    self._record_narrative_audit(
+                        symbol=symbol,
+                        as_of=as_of,
+                        theme=theme,
+                        reason=shift_reason,
+                        model=self.hourly_model,
+                        cache_path=cache_path,
+                    )
+
                 write_worldview(
                     symbol=symbol,
                     as_of=as_of,
@@ -396,6 +417,31 @@ Be concise and deterministic. Return only valid JSON."""
             "n_written": n_written,
             "errors": errors,
         }
+
+    def _record_narrative_audit(
+        self,
+        symbol: str,
+        as_of: datetime.datetime,
+        theme: str,
+        reason: str,
+        model: str,
+        cache_path: Path,
+    ):
+        """Log narrative shift events for manual audit."""
+        from signal_engine.obs._dbio import ensure_schema, write_with_retry
+        ensure_schema(
+            cache_path,
+            "CREATE TABLE IF NOT EXISTS narrative_audit ("
+            "ts TIMESTAMP, symbol VARCHAR, theme VARCHAR, reason VARCHAR, model VARCHAR"
+            ");"
+        )
+        write_with_retry(
+            cache_path,
+            lambda con: con.execute(
+                "INSERT INTO narrative_audit VALUES (?, ?, ?, ?, ?)",
+                [as_of, symbol, theme, reason, model]
+            )
+        )
 
     # ---------------------------------------------------------------------------
     # Daily build: compress rolling list → update summary_dense
@@ -439,7 +485,6 @@ Return a JSON object: {{"summary": "updated dense paragraph (3-5 sentences)"}}""
         if not api_key:
             return {"n_processed": 0, "n_written": 0, "errors": ["no API key"]}
 
-        from signal_engine.config import get_settings
         s = get_settings()
         cache_path = s.repo_root / s.llm.cache_path
 
@@ -492,11 +537,15 @@ Return a JSON object: {{"summary": "updated dense paragraph (3-5 sentences)"}}""
 
                 # Clear the rolling list after successful compress
                 if cache_path.exists():
-                    with duckdb.connect(str(cache_path)) as con:
+                    from signal_engine.obs._dbio import write_with_retry
+
+                    def _delete_sym(con, _sym=symbol):  # noqa: B023
                         con.execute(
                             "DELETE FROM worldview_rolling WHERE symbol = ?",
-                            [symbol],
+                            [_sym],
                         )
+
+                    write_with_retry(cache_path, _delete_sym)
 
             except Exception as exc:
                 logger.warning("daily worldview compress failed for %s: %s", symbol, exc)
@@ -517,8 +566,10 @@ Return a JSON object: {{"summary": "updated dense paragraph (3-5 sentences)"}}""
         scope_dense_paragraphs: dict[str, str],
         scope_themes: dict[str, str],
     ) -> str:
+        # Cap paragraph length to prevent runaway context window as scopes expand
         scope_text = "\n".join(
-            f"[{scope}] {para}" for scope, para in scope_dense_paragraphs.items()
+            f"[{scope}] {para[:500] + '...' if len(para) > 500 else para}"
+            for scope, para in scope_dense_paragraphs.items()
         )
         themes_text = "\n".join(
             f"[{scope}] {theme}" for scope, theme in scope_themes.items()

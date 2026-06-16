@@ -1,0 +1,716 @@
+2026-06-16 11:43:20.775 Uvicorn server started on 0.0.0.0:8501
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+2026-06-16 11:55:45.012 Script compilation error
+Traceback (most recent call last):
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_runner.py", line 660, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/lib/python3.12/ast.py", line 52, in parse
+    return compile(source, filename, mode, flags,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/dashboard/app.py", line 1186
+    )
+    ^
+SyntaxError: unmatched ')'
+2026-06-16 11:55:45.020 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-06-16 11:55:50.015 Script compilation error
+Traceback (most recent call last):
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_runner.py", line 660, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/lib/python3.12/ast.py", line 52, in parse
+    return compile(source, filename, mode, flags,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/dashboard/app.py", line 1186
+    )
+    ^
+SyntaxError: unmatched ')'
+2026-06-16 11:55:50.020 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-06-16 11:55:55.012 Script compilation error
+Traceback (most recent call last):
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_runner.py", line 660, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/lib/python3.12/ast.py", line 52, in parse
+    return compile(source, filename, mode, flags,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/dashboard/app.py", line 1186
+    )
+    ^
+SyntaxError: unmatched ')'
+2026-06-16 11:55:55.016 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-06-16 11:56:00.016 Script compilation error
+Traceback (most recent call last):
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_runner.py", line 660, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/lib/python3.12/ast.py", line 52, in parse
+    return compile(source, filename, mode, flags,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/dashboard/app.py", line 1186
+    )
+    ^
+SyntaxError: unmatched ')'
+2026-06-16 11:56:00.019 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+2026-06-16 11:56:05.011 Script compilation error
+Traceback (most recent call last):
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_runner.py", line 660, in _run_script
+    code = self._script_cache.get_bytecode(script_path)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/script_cache.py", line 72, in get_bytecode
+    filebody = magic.add_magic(filebody, script_path)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/.venv/lib/python3.12/site-packages/streamlit/runtime/scriptrunner/magic.py", line 45, in add_magic
+    tree = ast.parse(code, script_path, "exec")
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/Cellar/python@3.12/3.12.8/Frameworks/Python.framework/Versions/3.12/lib/python3.12/ast.py", line 52, in parse
+    return compile(source, filename, mode, flags,
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/Users/chidionyema/Documents/code/signalengine/dashboard/app.py", line 1186
+    )
+    ^
+SyntaxError: unmatched ')'
+2026-06-16 11:56:05.014 Thread 'MainThread': missing ScriptRunContext! This warning can be ignored when running in bare mode.
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)
+/Users/chidionyema/Documents/code/signalengine/signal_engine/obs/leaderboard.py:184: UserWarning: Comparisons with None always result in null. Consider using `.is_null()` or `.is_not_null()`.
+  (pl.col("strategy") == strat) & (pl.col("instrument") == instr)

@@ -74,6 +74,29 @@ ramp:                             # M7: gated capital ramp, default stays at pap
   stage: paper_forward
   evidence_required: []
 
+live_feed:
+  enabled: true                # LIVE — real network calls to Binance/yfinance/stooq
+  timeframe: "1h"              # 1m/1h for demo (crypto intraday); 1d for daily production
+  lookback_bars: 5              # recent tail only; merged before write
+  max_history_bars: 2000       # cap storage growth per symbol
+
+  # Per-symbol throttle floor — prevents fetching faster than bar cadence.
+  # Most ticks should make zero network calls for daily bars.
+  min_fetch_interval_sec:
+    crypto: 60
+    us_equities: 120
+    forex: 120
+    commodities: 120
+
+  backoff:
+    base_sec: 2                # exponential backoff base (seconds)
+    cap_sec: 300               # 5-minute cap
+    max_retries: 5            # then circuit breaker opens
+
+  breaker:
+    fail_threshold: 4          # consecutive failures before circuit opens
+    cooldown_sec: 600          # 10-minute cooldown
+
 obs:
   logging: structured_json
   alerts:

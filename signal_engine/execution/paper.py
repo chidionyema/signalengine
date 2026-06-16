@@ -70,7 +70,7 @@ class PaperVenue(ExecutionVenue):
             return
         with path.open("r") as f:
             state = json.load(f)
-        
+
         self.cash = float(state.get("cash", self.cash))
         self._positions = state.get("_positions", {})
         self._qty = state.get("_qty", {})
@@ -79,7 +79,7 @@ class PaperVenue(ExecutionVenue):
         self.realised_pnl = float(state.get("realised_pnl", 0.0))
         self.equity_history = state.get("equity_history", [self.cash])
         self.peak_equity = float(state.get("peak_equity", self.cash))
-        
+
         self.orders = {}
         for k, o_data in state.get("orders", {}).items():
             order = Order(

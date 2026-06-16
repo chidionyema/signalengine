@@ -92,7 +92,18 @@ def correlation_combine(
     mat = np.array([strategy_returns[n] for n in names], dtype=float).T  # shape (n_obs, n_strats)
 
     # 1. Risk-parity baseline: inverse-vol weights.
-    inv_vol = 1.0 / _ann_vol(mat)
+    # Strategies with extremely low volatility (flat) should get 0 weight, not infinite weight.
+    vol = _ann_vol(mat)
+    # Floor to prevent division by absolute zero, but if vol is at our floor, treat it as dead.
+    inv_vol = np.where(vol <= 1e-8, 0.0, 1.0 / vol)
+    if inv_vol.sum() == 0.0:
+        # If all strategies are flat, return 0 weights.
+        return CombineResult(
+            weights={n: 0.0 for n in names},
+            gross=0.0,
+            realised_vol=0.0,
+            duplicate_pairs=detect_duplicates(strategy_returns, threshold=dup_threshold),
+        )
     base = inv_vol / inv_vol.sum()
 
     # 2. Correlation de-dup. A strategy's "redundancy" = sum of its absolute correlations to others
@@ -102,9 +113,18 @@ def correlation_combine(
         corr = np.corrcoef(mat.T)
         corr = np.nan_to_num(corr, nan=0.0)
         redundancy = np.abs(corr).sum(axis=1)  # >=1 (self term); larger => more duplicated
-        adj = base / redundancy
+        # Protect against division by zero if redundancy is somehow 0.
+        adj = np.where(redundancy > 0, base / redundancy, 0.0)
     else:
         adj = base
+
+    if adj.sum() == 0.0:
+        return CombineResult(
+            weights={n: 0.0 for n in names},
+            gross=0.0,
+            realised_vol=0.0,
+            duplicate_pairs=detect_duplicates(strategy_returns, threshold=dup_threshold),
+        )
     adj = adj / adj.sum()  # renormalise to a gross of 1 before vol targeting
 
     # 3. Vol target. Scale the unit-gross book so its realised annualised vol == target_vol.

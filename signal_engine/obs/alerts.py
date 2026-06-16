@@ -43,7 +43,7 @@ def alert_signal(signal: Signal) -> None:
     """Send a formatted alert for a new trade signal."""
     emoji = "🚀" if signal.direction == 1 else ("🔻" if signal.direction == -1 else "⏹")
     action = "BUY" if signal.direction == 1 else ("SELL" if signal.direction == -1 else "FLATTEN")
-    
+
     msg = (
         f"{emoji} *NEW SIGNAL: {signal.instrument}*\n"
         f"Action: {action}\n"

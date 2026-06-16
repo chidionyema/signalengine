@@ -367,7 +367,7 @@ def _correlated_skip(
     # Symbols with no return data are their own representatives
     reps: list[str] = [s for s in symbols if s not in returns]
     symbol_to_rep: dict[str, str] = {s: s for s in reps}
-    
+
     unassigned = [s for s in symbols if s in returns]
     import numpy as np
 
@@ -375,7 +375,7 @@ def _correlated_skip(
         rep = unassigned.pop(0)
         reps.append(rep)
         symbol_to_rep[rep] = rep
-        
+
         still_unassigned = []
         for sym in unassigned:
             # Compute correlation
@@ -385,7 +385,7 @@ def _correlated_skip(
             if min_len < 5:
                 still_unassigned.append(sym)
                 continue
-            
+
             # Simple correlation on overlapping window
             c = np.corrcoef(r1[-min_len:], r2[-min_len:])[0, 1]
             if not np.isnan(c) and c >= threshold:

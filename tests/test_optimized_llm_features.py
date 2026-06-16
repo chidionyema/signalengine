@@ -42,12 +42,12 @@ def test_staleness_ttl(temp_cache_path, mock_settings, monkeypatch):
     past_ts = as_of - datetime.timedelta(hours=2)
     feature_name = "llm_sentiment"
     model = "test-model"
-    
+
     # 1. Write a row that is fresh (within 6h)
     _write_cache_batch(temp_cache_path, [
         ("BTC/USDT", past_ts, feature_name, past_ts, model, 0.5, 0.8, "hash1")
     ])
-    
+
     # 2. Check cache with staleness_hours=6
     hits = _cached_symbols(
         temp_cache_path, ["BTC/USDT"], as_of, feature_name, model, staleness_hours=6
@@ -66,12 +66,12 @@ def test_content_addressed_cache(temp_cache_path, mock_settings, monkeypatch):
     as_of = datetime.datetime(2021, 1, 1, 12, 0, 0, tzinfo=datetime.UTC)
     feature_name = "llm_sentiment"
     model = "test-model"
-    
+
     # 1. Write with hash1
     _write_cache_batch(temp_cache_path, [
         ("BTC/USDT", as_of, feature_name, as_of, model, 0.7, 0.9, "hash1")
     ])
-    
+
     # 2. Lookup with hash1 (HIT)
     hits = _cached_symbols(
         temp_cache_path, ["BTC/USDT"], as_of, feature_name, model, data_hash="hash1"
@@ -87,9 +87,9 @@ def test_content_addressed_cache(temp_cache_path, mock_settings, monkeypatch):
 
 def test_correlation_skip_and_inheritance(temp_cache_path, mock_settings, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
-    
+
     as_of = datetime.datetime(2021, 1, 1, tzinfo=datetime.UTC)
-    
+
     # Mock price data for correlation skip
     import polars as pl
     mock_df = pl.DataFrame({
@@ -98,7 +98,7 @@ def test_correlation_skip_and_inheritance(temp_cache_path, mock_settings, monkey
         "close": [100.0 + i for i in range(20)],
         "as_of": [as_of - datetime.timedelta(days=i-1) for i in range(20)],
     })
-    
+
     with patch("signal_engine.data.store.read_ohlcv", return_value=mock_df):
         with patch("anthropic.Anthropic") as mock_anthropic:
             mock_client = mock_anthropic.return_value
@@ -109,25 +109,25 @@ def test_correlation_skip_and_inheritance(temp_cache_path, mock_settings, monkey
             mock_response.usage.input_tokens = 10
             mock_response.usage.output_tokens = 20
             mock_client.messages.create.return_value = mock_response
-            
-            # BTC/USDT and ETH/USDT are both mocked to return the same mock_df, 
+
+            # BTC/USDT and ETH/USDT are both mocked to return the same mock_df,
             # so they will be highly correlated (1.0).
             symbols = ["BTC/USDT", "ETH/USDT"]
             result = compute_features_batch(symbols, as_of=as_of)
-            
+
             assert len(result) == 2
             assert result["BTC/USDT"]["value"] == 0.9
             assert result["ETH/USDT"]["value"] == 0.9
-            
+
             # Verify LLM was called ONLY once for the representative
             assert mock_client.messages.create.call_count == 1
 
 
 def test_prompt_compression_and_max_tokens(temp_cache_path, mock_settings, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
-    
+
     as_of = datetime.datetime(2021, 1, 1, tzinfo=datetime.UTC)
-    
+
     with patch("anthropic.Anthropic") as mock_anthropic:
         mock_client = mock_anthropic.return_value
         mock_response = MagicMock()
@@ -135,14 +135,14 @@ def test_prompt_compression_and_max_tokens(temp_cache_path, mock_settings, monke
         mock_response.usage.input_tokens = 0
         mock_response.usage.output_tokens = 0
         mock_client.messages.create.return_value = mock_response
-        
+
         compute_features_batch(["BTC/USDT"], as_of=as_of)
-        
+
         call_args = mock_client.messages.create.call_args
         system_msg = call_args.kwargs["system"]
         prompt = call_args.kwargs["messages"][0]["content"]
         max_tokens = call_args.kwargs["max_tokens"]
-        
+
         assert "Return JSON for:" in prompt
         assert "You are a market analyst" in system_msg
         assert max_tokens == 44
@@ -151,26 +151,26 @@ def test_prompt_compression_and_max_tokens(temp_cache_path, mock_settings, monke
 def test_retry_logic(temp_cache_path, mock_settings, monkeypatch):
     import anthropic
     monkeypatch.setenv("ANTHROPIC_API_KEY", "fake-key")
-    
+
     as_of = datetime.datetime(2021, 1, 1, tzinfo=datetime.UTC)
-    
+
     with patch("anthropic.Anthropic") as mock_anthropic:
         mock_client = mock_anthropic.return_value
-        
+
         mock_response = MagicMock()
         mock_response.content = [
             MagicMock(text=json.dumps({"BTC/USDT": {"sentiment": 0.5, "confidence": 0.5}}))
         ]
         mock_response.usage.input_tokens = 10
         mock_response.usage.output_tokens = 10
-        
+
         mock_client.messages.create.side_effect = [
             anthropic.RateLimitError(message="Rate limit reached", response=MagicMock(), body=None),
             mock_response
         ]
-        
+
         with patch("time.sleep"):
             result = compute_features_batch(["BTC/USDT"], as_of=as_of)
-            
+
         assert result["BTC/USDT"]["value"] == 0.5
         assert mock_client.messages.create.call_count == 2

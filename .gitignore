@@ -19,3 +19,8 @@ secrets.yaml
 # OS
 .DS_Store
 .aider*
+
+# UI-driven config overrides and control file
+config.overrides.yaml
+data_store/daemon_control.json
+package.json

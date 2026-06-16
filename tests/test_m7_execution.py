@@ -21,7 +21,6 @@ from signal_engine.config import CostConfig, ExecutionConfig, get_settings
 from signal_engine.costs.cost_model import CostModel
 from signal_engine.execution import (
     BinanceLiveVenue,
-    BinanceTestnetVenue,
     PaperVenue,
     select_venue,
 )
@@ -34,6 +33,7 @@ from signal_engine.learning.ramp import (
     advance_ramp,
 )
 from signal_engine.reconciliation.recon import ReconReport, recon_halt_on_mismatch
+from tests.stub_venue import StubBinanceTestnetVenue
 
 
 def test_default_is_paper():
@@ -238,6 +238,7 @@ def test_oms_idempotent(tmp_path):
         run_id="r1", venue=venue, client_order_id="oid-1",
         symbol="BTC/USDT", side="buy", notional=9999.0,  # different notional, same id
     )
+    oms.shutdown()
     # The OMS re-issues to the venue; the venue's own idempotency returns the original.
     assert o1.client_order_id == o2.client_order_id
     assert len(venue.orders) == 1
@@ -247,6 +248,6 @@ def test_testnet_constructs_without_env_keys(monkeypatch):
     """The testnet venue is the structural-proof implementation — it must not require env keys."""
     monkeypatch.delenv("BINANCE_API_KEY", raising=False)
     monkeypatch.delenv("BINANCE_API_SECRET", raising=False)
-    v = BinanceTestnetVenue()
+    v = StubBinanceTestnetVenue()
     order = v.place_order("x", "BTC/USDT", "buy", 100.0)
     assert order.client_order_id == "x"

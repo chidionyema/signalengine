@@ -16,7 +16,6 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from signal_engine.data.ingest.news_ingest import (
         ingest_news_batch,
-        ingest_simulated_news,
         ingest_yfinance_news,
         news_since,
         read_unprocessed_news,
@@ -37,7 +36,6 @@ def __getattr__(name: str):
     # Lazy loading — avoids importing yfinance (~2.4s) at startup
     if name in (
         "ingest_news_batch",
-        "ingest_simulated_news",
         "ingest_yfinance_news",
         "news_since",
         "read_unprocessed_news",
@@ -70,7 +68,6 @@ def __getattr__(name: str):
 __all__ = [
     # News ingestion
     "ingest_news_batch",
-    "ingest_simulated_news",
     "ingest_yfinance_news",
     "news_since",
     "read_unprocessed_news",

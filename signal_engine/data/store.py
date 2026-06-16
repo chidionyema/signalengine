@@ -9,6 +9,31 @@ import polars as pl
 
 from signal_engine.config import get_settings
 
+# The engine convention is naive-UTC timestamps everywhere (see store contract).
+# These columns must never carry a timezone: a tz-aware column round-trips through
+# DuckDB tagged with the session zone (e.g. Europe/London), which then refuses to
+# compare against the naive literals the scheduler builds — silently breaking the
+# forward loop. Normalising at the store boundary keeps the invariant regardless
+# of how a given parquet was written.
+_TIMESTAMP_COLS = ("timestamp_utc", "as_of")
+
+
+def _normalise_naive_utc(df: pl.DataFrame) -> pl.DataFrame:
+    """Coerce timestamp columns to naive-UTC, converting any tz-aware column first."""
+    if df.is_empty():
+        return df
+    exprs = []
+    for col in _TIMESTAMP_COLS:
+        if col not in df.columns:
+            continue
+        dtype = df.schema[col]
+        if isinstance(dtype, pl.Datetime) and dtype.time_zone is not None:
+            # Convert the instant to UTC, then drop the tz tag -> naive-UTC.
+            exprs.append(
+                pl.col(col).dt.convert_time_zone("UTC").dt.replace_time_zone(None).alias(col)
+            )
+    return df.with_columns(exprs) if exprs else df
+
 
 def write_ohlcv(
     df: pl.DataFrame,
@@ -54,6 +79,7 @@ def write_ohlcv(
     file_path = partition_dir / "data.parquet"
 
     # Sort and deduplicate before writing
+    df = _normalise_naive_utc(df)
     df = df.sort("timestamp_utc").unique(subset=["timestamp_utc"], keep="last")
     df.write_parquet(file_path)
 
@@ -117,7 +143,7 @@ def read_ohlcv(
         # File/path doesn't exist
         return pl.DataFrame()
 
-    return df
+    return _normalise_naive_utc(df)
 
 
 def read_ohlcv_many(
@@ -188,6 +214,7 @@ def read_ohlcv_many(
     if df.is_empty():
         return {}
 
+    df = _normalise_naive_utc(df)
     out: dict[str, pl.DataFrame] = {}
     for part in df.partition_by("symbol", maintain_order=True):
         sym = part.get_column("symbol")[0]

@@ -127,5 +127,27 @@ def notify(message: str) -> None:
     send_alert(message)
 
 
+@cli.command()
+def reset() -> None:
+    """Reset portfolio to $10k: back up state, clear positions."""
+    from signal_engine.config import get_settings
+    from signal_engine.ops.reset import reset_portfolio
+    settings = get_settings()
+    console.print("[bold yellow]Resetting portfolio...[/bold yellow]")
+    reset_portfolio(settings.store_path)
+    console.print("[bold green]Portfolio reset complete.[/bold green]")
+
+
+@cli.command()
+def migrate_store() -> None:
+    """Migrate OHLCV store to timeframe-partitioned layout."""
+    from signal_engine.config import get_settings
+    from signal_engine.data.store import migrate_ohlcv_partitions
+    settings = get_settings()
+    console.print("[bold blue]Migrating OHLCV store...[/bold blue]")
+    migrate_ohlcv_partitions(settings.store_path)
+    console.print("[bold green]Migration complete.[/bold green]")
+
+
 if __name__ == "__main__":
     cli()

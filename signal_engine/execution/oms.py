@@ -45,7 +45,7 @@ class OMS:
         store_path.mkdir(parents=True, exist_ok=True)
         self._db = store_path / "oms.duckdb"
         write_with_retry(self._db, lambda con: con.execute(_LEDGER_SCHEMA))
-        
+
         # Async writing queue
         self._queue: queue.Queue = queue.Queue()
         self._stop_event = threading.Event()
@@ -53,7 +53,6 @@ class OMS:
         self._worker_thread.start()
 
     def _worker(self):
-        import duckdb
         while not self._stop_event.is_set() or not self._queue.empty():
             try:
                 task = self._queue.get(timeout=0.1)
@@ -61,12 +60,12 @@ class OMS:
                 continue
 
             try:
-                (run_id, venue, client_order_id, symbol, side, notional, 
+                (run_id, venue, client_order_id, symbol, side, notional,
                  max_attempts, timeout_sec, kill_switch) = task
-                
+
                 self._execute_order_task(
-                    run_id=run_id, venue=venue, client_order_id=client_order_id, 
-                    symbol=symbol, side=side, notional=notional, max_attempts=max_attempts, 
+                    run_id=run_id, venue=venue, client_order_id=client_order_id,
+                    symbol=symbol, side=side, notional=notional, max_attempts=max_attempts,
                     timeout_sec=timeout_sec, kill_switch=kill_switch
                 )
             except Exception as e:
@@ -182,12 +181,12 @@ class OMS:
     ) -> Order:
         """Enqueue order asynchronously to avoid blocking the hot loop."""
         self._queue.put((
-            run_id, venue, client_order_id, symbol, side, notional, 
+            run_id, venue, client_order_id, symbol, side, notional,
             max_attempts, timeout_sec, kill_switch
         ))
         return Order(
-            client_order_id=client_order_id, symbol=symbol, side=side, 
-            notional=notional, status="pending"
+            client_order_id=client_order_id, symbol=symbol, side=side,
+            notional=notional, status="open"
         )
 
     def _persist(
@@ -219,7 +218,9 @@ class OMS:
                         order.client_order_id, run_id, datetime.datetime.now(datetime.UTC),
                         symbol, side, float(notional), order.status, order.status,
                         attempts, last_error or "",
-                        getattr(order, "average_fill_price", None) or getattr(order, "fill_price", None) or 0.0,
+                        getattr(order, "average_fill_price", None)
+                        or getattr(order, "fill_price", None)
+                        or 0.0,
                     ],
                 ),
             )

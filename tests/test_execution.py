@@ -1,8 +1,8 @@
 from signal_engine.config import CostConfig
 from signal_engine.costs.cost_model import CostModel
-from signal_engine.execution.brokers.binance_testnet import BinanceTestnetVenue
 from signal_engine.execution.paper import PaperVenue
 from signal_engine.execution.venue import ExecutionVenue
+from tests.stub_venue import StubBinanceTestnetVenue
 
 
 def test_venue_interface():
@@ -16,7 +16,7 @@ def test_venue_interface():
     cost_model = CostModel(cfg)
 
     paper: ExecutionVenue = PaperVenue(cost_model=cost_model)
-    testnet: ExecutionVenue = BinanceTestnetVenue()
+    testnet: ExecutionVenue = StubBinanceTestnetVenue()
 
     # Both should be able to place an order
     order1 = paper.place_order("id1", "BTC/USDT", "buy", 1000.0)

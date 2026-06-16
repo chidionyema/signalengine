@@ -23,15 +23,18 @@ from collections import defaultdict
 from typing import Any
 
 from signal_engine.config import get_settings
+from signal_engine.control import read_control, write_ack, write_state
 from signal_engine.data.ingest.news_ingest import (
-    ingest_simulated_news,
     ingest_yfinance_news,
     read_unprocessed_news,
 )
+from signal_engine.data.live_feed import LiveFeedIngestor
+from signal_engine.data.store import migrate_ohlcv_partitions
 from signal_engine.obs.alerts import alert_risk_halt, send_alert
 from signal_engine.obs.health import HealthMonitor
 from signal_engine.obs.metrics_sink import MetricsSink
-from signal_engine.scheduler.fit_universe import fit_universe
+from signal_engine.ops.reset import reset_portfolio
+from signal_engine.scheduler.fit_universe import fit_universe  # noqa: F401
 from signal_engine.scheduler.run_forward import ForwardRunner
 
 logger = logging.getLogger("daemon")
@@ -56,7 +59,6 @@ def _universe() -> list[tuple[str, str]]:
 def run_llm_pipeline(
     symbols: list[str],
     since: datetime.datetime | None = None,
-    simulated: bool = False,
 ) -> dict[str, Any]:
     """Poll news, write to raw_news, call LLM, write to llm_features.duckdb.
 
@@ -67,7 +69,6 @@ def run_llm_pipeline(
         symbols: universe of symbols to focus LLM processing on.
         since: only process news with as_of > since (for incremental reprocessing).
             Defaults to the last 24 hours.
-        simulated: if True, use simulated news instead of polling external APIs.
 
     Returns a summary dict: {n_news, n_llm_written, errors}.
     """
@@ -80,10 +81,7 @@ def run_llm_pipeline(
 
     try:
         # Step 1: ingest news
-        if simulated:
-            n_news = ingest_simulated_news(symbols=symbols, n_items=20)
-        else:
-            n_news = ingest_yfinance_news(symbols=symbols)
+        n_news = ingest_yfinance_news(symbols=symbols)
 
         logger.info("news ingested: %d items", n_news)
 
@@ -168,8 +166,15 @@ def _llm_pipeline_thread(
 # Main cycle
 # ---------------------------------------------------------------------------
 
+# Cached live feed ingestor (created once per daemon session)
+_live_feed_ingestor: LiveFeedIngestor | None = None
+_live_feed_universe: list[tuple[str, str]] | None = None
+_live_feed_config: dict | None = None
+
 def run_cycle(runner: ForwardRunner) -> None:
-    """Execute one operational cycle: forward tick + heartbeat."""
+    """Execute one cycle: control dispatch + live ingest + forward tick + heartbeat."""
+    global _live_feed_ingestor, _live_feed_universe, _live_feed_config
+
     settings = get_settings()
     now = datetime.datetime.now(datetime.UTC)
 
@@ -177,23 +182,120 @@ def run_cycle(runner: ForwardRunner) -> None:
     logger.info("--- Starting Operational Cycle: %s ---", now.isoformat())
 
     try:
-        # 1. Forward tick using the persistent state runner
-        print("Running forward tick...")
-        logger.info("Running forward tick...")
-        result = runner.tick()
+        # ── 0. Control file — read and dispatch ─────────────────────────────
+        ctrl = read_control()
+        cmd = ctrl["command"]
+        state = ctrl["state"]
+        paused = state.get("paused", False)
+        is_new = cmd["action"] != "none" and cmd["id"] != state.get("last_applied_id", "")
 
-        # 2. Emit heartbeat
+        if is_new:
+            action = cmd["action"]
+            cmd_id = cmd["id"]
+            logger.info("Control: %s (id=%s)", action, cmd_id)
+            error_msg = ""
+            try:
+                if action == "pause":
+                    write_state(
+                        paused=True,
+                        last_warmup_at=state.get("last_warmup_at", ""),
+                        last_applied_id=cmd_id,
+                        equity=state.get("equity", 0.0),
+                        running=state.get("running", True),
+                    )
+                elif action == "resume":
+                    write_state(
+                        paused=False,
+                        last_warmup_at=state.get("last_warmup_at", ""),
+                        last_applied_id=cmd_id,
+                        equity=state.get("equity", 0.0),
+                        running=state.get("running", True),
+                    )
+                elif action == "restart":
+                    runner.restart()
+                    write_state(
+                        paused=paused,
+                        last_warmup_at=now.isoformat(),
+                        last_applied_id=cmd_id,
+                        equity=state.get("equity", 0.0),
+                        running=state.get("running", True),
+                    )
+                elif action == "reset":
+                    reset_portfolio(settings.store_path)
+                    runner.restart()
+                    write_state(
+                        paused=paused,
+                        last_warmup_at=now.isoformat(),
+                        last_applied_id=cmd_id,
+                        equity=0.0,
+                        running=state.get("running", True),
+                    )
+                else:
+                    error_msg = f"unknown action: {action}"
+            except Exception as exc:
+                error_msg = str(exc)
+                logger.error("Control %s failed: %s", action, exc)
+
+            status = "failed" if error_msg else "applied"
+            write_ack(cmd_id, action, status, error=error_msg)
+            logger.info("Control ack: %s %s", action, status)
+        else:
+            paused = state.get("paused", False)
+
+        # ── 1. Live feed ingest ─────────────────────────────────────────────
+        current_config = settings.live_feed.dict()
+        if _live_feed_config != current_config:
+            _live_feed_config = current_config
+            if settings.live_feed.enabled:
+                _live_feed_ingestor = LiveFeedIngestor(settings.live_feed)
+            else:
+                _live_feed_ingestor = None
+            logger.info("LiveFeed config changed, recreated ingestor")
+        if settings.live_feed.enabled:
+            if _live_feed_universe is None:
+                _live_feed_universe = _universe()
+            if _live_feed_ingestor is None:
+                _live_feed_ingestor = LiveFeedIngestor(settings.live_feed)
+            assert _live_feed_universe is not None
+            feed_result = _live_feed_ingestor.poll(_live_feed_universe)
+            if feed_result.n_failed > 0:
+                logger.warning(
+                    "LiveFeed: fetched=%d written=%d failed=%d (%s)",
+                    feed_result.n_fetched, feed_result.n_written,
+                    feed_result.n_failed,
+                    [f.reason for f in feed_result.failures],
+                )
+            elif feed_result.n_written > 0:
+                logger.info(
+                    "LiveFeed: written=%d new bars", feed_result.n_written,
+                )
+
+        # ── 2. Forward tick (honours paused) ────────────────────────────────
+        print(f"Running forward tick... paused={paused}")
+        logger.info("Running forward tick... paused=%s", paused)
+        result = runner.tick(paused=paused)
+
+        # ── 3. Heartbeat ────────────────────────────────────────────────────
         monitor = HealthMonitor(settings.store_path)
         monitor.heartbeat("forward_daemon", now)
 
-        # 3. Record equity
+        # ── 4. Record equity ───────────────────────────────────────────────
         sink = MetricsSink(settings.store_path)
         run_id = f"daemon_{now.strftime('%Y%m%d_%H%M')}"
         sink.record(run_id, now, "equity", result.equity, strategy="portfolio")
 
-        # 4. Alert if risk limits hit
+        # ── 5. Risk alerts ─────────────────────────────────────────────────
         if result.kill_switch_tripped:
             alert_risk_halt(result.kill_switch_reason)
+
+        # ── 6. Refresh state for next cycle ─────────────────────────────────
+        write_state(
+            paused=paused,
+            last_warmup_at=state.get("last_warmup_at", ""),
+            last_applied_id=state.get("last_applied_id", ""),
+            equity=result.equity,
+            running=True,
+        )
 
         logger.info(
             "Cycle complete. Equity: $%.2f  Orders: %d  KillSwitch: %s",
@@ -203,6 +305,17 @@ def run_cycle(runner: ForwardRunner) -> None:
     except Exception as exc:
         logger.error("Operational cycle failed: %s", exc, exc_info=True)
         send_alert(f"DAEMON ERROR: {str(exc)}")
+        # Mark daemon as not running so UI knows it's down
+        try:
+            write_state(
+                paused=paused,
+                last_warmup_at=state.get("last_warmup_at", ""),
+                last_applied_id=state.get("last_applied_id", ""),
+                equity=state.get("equity", 0.0),
+                running=False,
+            )
+        except Exception:
+            pass  # best-effort; don't crash on write failure
 
 
 def main() -> None:
@@ -211,8 +324,21 @@ def main() -> None:
     print("Signal Engine Daemon Started. Press Ctrl+C to stop.")
     logger.info("Signal Engine Daemon starting...")
 
+    # Consolidate any pre-timeframe-partitioned OHLCV into the canonical
+    # .../timeframe={tf}/ layout the engine reads. Idempotent (skips already-
+    # migrated partitions), so it's safe to run on every startup — this removes
+    # the need for the manual "Migrate OHLCV Store" dashboard button and keeps
+    # one single layout the daemon writes and read_ohlcv reads.
+    try:
+        n_migrated = migrate_ohlcv_partitions(settings.store_path)
+        if n_migrated:
+            logger.info("Migrated %d legacy OHLCV file(s) to timeframe layout", n_migrated)
+    except Exception as exc:
+        logger.warning("OHLCV partition migration skipped: %s", exc)
+
     # Extract universe symbols for LLM pipeline
     universe_symbols: list[str] = list(dict.fromkeys(s[0] for s in _universe()))
+    _live_feed_universe = _universe()
 
     # Start LLM pipeline in background thread (1h poll interval)
     llm_thread = threading.Thread(
@@ -226,12 +352,9 @@ def main() -> None:
 
     # Periodic full refit (e.g. nightly) in the main thread before the forward loop.
     # This is the only place fit_universe is called in the new architecture.
-    print("Running initial universe fit...")
-    try:
-        fit_universe()
-        print("Universe fit complete.")
-    except Exception as exc:
-        logger.warning("initial fit_universe failed: %s (continuing anyway)", exc)
+    # Skip the slow initial fit — use existing artifacts from fits.duckdb.
+    # A background refit can be triggered separately (e.g. nightly).
+    print("Skipping initial fit (using existing artifacts)...")
 
     # Initialize and warm up the ForwardRunner
     print("Initializing state and warming up trailing bars...")
@@ -243,9 +366,9 @@ def main() -> None:
     while True:
         run_cycle(runner)
 
-        # Sleep until next bar boundary (1 minute for 1m bars; configurable)
-        bar_seconds = getattr(settings.universe, "bar_seconds", 60)
-        time.sleep(bar_seconds)
+        # Sleep until next tick interval (configurable)
+        tick_interval = settings.daemon.tick_interval_sec
+        time.sleep(tick_interval)
 
 
 if __name__ == "__main__":
