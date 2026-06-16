@@ -610,6 +610,17 @@ class ForwardRunner:
             tgt = target_notional(weight=net_w, equity=equity)
             current = sum(p.notional for p in self.venue.positions() if p.symbol == symbol)
             order_tuple = diff_to_order(target_notional=tgt, current_notional=current)
+            # Per-symbol decision trace: the net signal weight, the equity-scaled
+            # target, the current position and what the engine decided. This is the
+            # answer to "how are signals generated / why isn't it trading" — e.g.
+            # net_w=+0.0000 -> target 0 -> no order means the strategy is neutral.
+            logger.info(
+                "signal: %s net_w=%+.4f target=%.2f current=%.2f -> %s",
+                symbol, net_w, tgt, current,
+                "no order (within rebalance band)"
+                if order_tuple is None
+                else f"{order_tuple[0].upper()} {order_tuple[1]:.2f}",
+            )
             if order_tuple is None:
                 continue
 
@@ -671,8 +682,9 @@ class ForwardRunner:
 
         assert next_ts is not None
         logger.info(
-            "forward tick: ts=%s equity=%.2f orders=%d killed=%s",
-            next_ts.isoformat(), equity, n_orders, self.kill_switch.is_tripped(),
+            "forward tick: ts=%s new_bar=%s equity=%.2f orders=%d killed=%s",
+            next_ts.isoformat(), new_bar, equity, n_orders,
+            self.kill_switch.is_tripped(),
         )
 
         return ForwardResult(

@@ -321,7 +321,21 @@ def run_cycle(runner: ForwardRunner) -> None:
 def main() -> None:
     """Main loop: start LLM pipeline thread, warmup state, then run forward cycles."""
     settings = get_settings()
-    print("Signal Engine Daemon Started. Press Ctrl+C to stop.")
+
+    # Configure logging once, at the process entry point. Without this the engine
+    # runs blind: every logger.info/.warning (feed poll results, per-tick signal
+    # decisions, kill events) is dropped because no handler is attached, and the
+    # only print()s are block-buffered to a redirected file that never flushes
+    # while the daemon stays alive. A StreamHandler flushes on every record, so
+    # `tail -f daemon.log` becomes a live narrative of what the engine is doing.
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+            datefmt="%Y-%m-%dT%H:%M:%S",
+        )
+
+    print("Signal Engine Daemon Started. Press Ctrl+C to stop.", flush=True)
     logger.info("Signal Engine Daemon starting...")
 
     # Consolidate any pre-timeframe-partitioned OHLCV into the canonical
