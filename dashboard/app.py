@@ -34,6 +34,7 @@ class TrackedPosition:
     symbol: str
     net_units: float = 0.0
     avg_price: float = 0.0
+    mark_price: float = 0.0  # daemon's last bar-close mark (for the headline scoreboard)
     realized_pnl: float = 0.0
 
     def direction(self) -> str:
@@ -270,6 +271,7 @@ def compute_positions() -> dict[str, TrackedPosition]:
 
     qty: dict = state.get("_qty", {}) or {}
     avg_entry: dict = state.get("_avg_entry", {}) or {}
+    marks: dict = state.get("_marks", {}) or {}
 
     for sym, units in qty.items():
         try:
@@ -278,10 +280,15 @@ def compute_positions() -> dict[str, TrackedPosition]:
             continue
         if abs(u) < 1e-12:
             continue
+        avg = float(avg_entry.get(sym, 0.0) or 0.0)
         positions[str(sym)] = TrackedPosition(
             symbol=str(sym),
             net_units=u,
-            avg_price=float(avg_entry.get(sym, 0.0) or 0.0),
+            avg_price=avg,
+            # Headline scoreboard marks at the daemon's bar-close price so Equity,
+            # Deployed Capital and Cash always cross-foot (cash − gross = equity).
+            # Live-spot marking is confined to the Open P&L tile / Current Book.
+            mark_price=float(marks.get(sym, avg) or avg),
         )
 
     return positions
@@ -598,18 +605,22 @@ with tab1:
     prov += f" · run `{current_run}`"
     st.caption(prov)
     
-    # Calculate Exposure
+    # Calculate Exposure — marked at the daemon's bar-close price (pos.mark_price),
+    # the SAME basis as Equity and Cash, so the headline scoreboard cross-foots
+    # exactly: Available Cash − Deployed Capital = Total Equity. (Live-spot marking
+    # is intentionally confined to the Open P&L tile and Current Book below.)
     active_pos = {
-        sym: pos for sym, pos in positions.items() 
+        sym: pos for sym, pos in positions.items()
         if pos.direction() != "FLAT"
     }
-    gross_exposure = sum(pos.notional_value(p.get(sym)) for sym, pos in active_pos.items())
+    gross_exposure = sum(pos.notional_value(pos.mark_price) for pos in active_pos.values())
     exposure_pct = (gross_exposure / total_equity) * 100 if total_equity > 0 else 0.0
-    
+
     # Determine net direction
     net_exposure = sum(
-        pos.notional_value(p.get(sym)) if pos.direction() == "LONG" else -pos.notional_value(p.get(sym))
-        for sym, pos in active_pos.items()
+        pos.notional_value(pos.mark_price) if pos.direction() == "LONG"
+        else -pos.notional_value(pos.mark_price)
+        for pos in active_pos.values()
     )
     # Stance must agree with the Deployed Capital number shown below: if any
     # meaningful exposure exists it is NOT "in cash". Reserve the cash label for
