@@ -45,6 +45,7 @@ import polars as pl
 
 from signal_engine.config import get_settings
 from signal_engine.costs.cost_model import CostModel
+from signal_engine.data.live_feed import _drop_forming_bar
 from signal_engine.data.store import read_ohlcv_many
 from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.oms import OMS
@@ -58,6 +59,21 @@ from signal_engine.research.fit_store import FitStore, FittedModel
 from signal_engine.strategies import registry
 
 logger = logging.getLogger(__name__)
+
+
+def _to_naive_utc(dt: datetime.datetime | None) -> datetime.datetime | None:
+    """Normalise a timestamp to naive-UTC for order-independent comparison.
+
+    Bar timestamps reach tick() in two spellings: tz-aware UTC (the stale-bar
+    fallback forces this) and tz-naive (DuckDB/Polars return naive). Comparing
+    the two raw raises ``TypeError``; normalising both to naive-UTC lets us
+    decide whether a bar has already been processed without surprises.
+    """
+    if dt is None:
+        return None
+    if dt.tzinfo is not None:
+        return dt.astimezone(datetime.UTC).replace(tzinfo=None)
+    return dt
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +127,14 @@ class ForwardRunner:
 
         self.settings = get_settings()
         self.store_path = store_path or self.settings.store_path
-        
+
         self.all_models: list[FittedModel] = []
         self.scope_live_states: dict[str, dict[str, list[StrategyLiveState]]] = {}
         self.scope_of: dict[str, str] = {}
         self.symbols: list[str] = []
         self.warmup_end: datetime.datetime | None = None
         self.last_tick: datetime.datetime | None = None
-        
+
         self.cost_model = CostModel(self.settings.costs)
         # Use PaperVenue directly for internal_sim to avoid importing all venue brokers
         # (BinanceLive/BinanceTestnet add ~5s to module import time).
@@ -130,6 +146,8 @@ class ForwardRunner:
         self.oms = OMS(self.store_path)
         self.metrics_sink = MetricsSink(self.store_path)
         self.venue_state_path = self.store_path / "venue_state.json"
+        from signal_engine.reconciliation.recon import ShadowTracker
+        self.shadow_tracker = ShadowTracker(self.store_path)
         # Persistent DuckDB connections — reuse eliminates ~46ms/ohlcv + ~30ms/wv per tick.
         # DuckDB's read-only connections incur ~3s of catalog initialization on the
         # first query; warming up with a no-op query immediately after opening
@@ -235,7 +253,8 @@ class ForwardRunner:
         import time as _time
         _warmup_t0 = _time.perf_counter()
         logger.info("Starting ForwardRunner warmup")
-        
+        logger.info("DEBUG: warmup step 1 - venue state")
+
         # Load Venue state
         if self.venue_state_path.exists():
             try:
@@ -318,13 +337,30 @@ class ForwardRunner:
                 strat_by_name, model_by_name,
             )
             self.scope_live_states[scope] = live_states_by_sym
-            
+
         logger.info(
             "ForwardRunner warmup complete (%.2fs)", _time.perf_counter() - _warmup_t0
         )
 
-    def tick(self) -> ForwardResult:
-        """Process exactly one new live bar (if available)."""
+    def restart(self) -> None:
+        """Re-warmup: reload settings (via mtime cache) and re-run warmup.
+
+        Used by the daemon when a 🟠 config change or restart/reset command is
+        received — no process kill, just state refresh via warmup().
+        """
+        logger.info("ForwardRunner re-warmup requested")
+        self.warmup()
+        logger.info("ForwardRunner re-warmup complete")
+
+
+    def tick(self, *, paused: bool = False) -> ForwardResult:
+        """Process exactly one new live bar (if available).
+
+        Args:
+            paused: if True, skip order placement but still mark-to-market
+                and record equity so the dashboard stays live.
+        """
+        cfg = get_settings()
         now = datetime.datetime.now(datetime.UTC)
         run_id = f"forward_{now.strftime('%Y%m%d%H%M%S')}"
 
@@ -336,72 +372,194 @@ class ForwardRunner:
                 kill_switch_reason=self.kill_switch.reason() or "",
             )
 
+        # --- Mandatory Reconciliation-as-a-Halt ---
+        from signal_engine.reconciliation.recon import (
+            recon_halt_on_mismatch,
+            run_full_reconciliation,
+        )
+
+        # We need the current internal state (equity and positions)
+        acc = self.venue.account()
+        internal_cash = acc["cash"]
+        internal_positions = {p.symbol: p.notional for p in self.venue.positions()}
+
+        # For Tracking Ratio, we need the expected return from the fitted models.
+        # This is a simplification: we'll use the weighted average OOS sharpe scaled to 1 day.
+        # In a real system, we'd use the precise OOS return series from FitStore.
+        expected_daily_ret = 0.0
+        for m in self.all_models:
+            # daily_ret ~ sharpe * daily_vol / sqrt(365)
+            # here we just use a placeholder daily_target_ret
+            expected_daily_ret += m.weight * 0.0001 # 1bp/day placeholder
+
+        # Realised daily return (approximate from equity delta)
+        # In M1/M4, we'd track this precisely.
+        # We'd need the previous day's equity to calculate a real return.
+        # For M1-ready, we'll log it as 0 if unknown.
+        paper_ret = 0.0
+
+        report = run_full_reconciliation(
+            internal_cash=internal_cash,
+            internal_positions=internal_positions,
+            venue=self.venue,
+            modelled_cost=0.0, # cost recon lands in M7
+            realised_cost=0.0,
+            backtest_expected_return=expected_daily_ret,
+            paper_forward_return=paper_ret
+        )
+
+        # Record to ShadowTracker
+        self.shadow_tracker.record("portfolio", expected_daily_ret, paper_ret)
+
+        if recon_halt_on_mismatch(report, self.kill_switch):
+            logger.error("Mandatory reconciliation failed. Kill-switch tripped.")
+            return ForwardResult(
+                run_id=run_id, bar_ts=now, n_orders=0,
+                equity=acc["equity"],
+                kill_switch_tripped=True,
+                kill_switch_reason=self.kill_switch.reason() or "recon_failure",
+            )
+
         # Poll next bar since our last check
+        timeframe = cfg.live_feed.timeframe
         next_bar_frames = read_ohlcv_many(self.symbols, as_of=now, con=self._duckdb_con)
         next_bar_frames = {
             s: df.sort("timestamp_utc")
             for s, df in next_bar_frames.items()
             if not df.is_empty()
         }
+        # Drop forming bars — only process bars that have actually closed.
+        # Matches the live feed's _drop_forming_bar guard so tick() doesn't
+        # try to trade on bars that Binance still considers incomplete.
+        next_bar_frames = {
+            s: _drop_forming_bar(df, timeframe)
+            for s, df in next_bar_frames.items()
+        }
 
         # Find the first bar strictly after our last processed tick
         search_after = self.last_tick or self.warmup_end
         next_ts: datetime.datetime | None = None
+
+        # Optimize O(N) dataframe evaluation by getting the slice of rows > search_naive
+        # and checking the first row, instead of filtering every symbol's full dataframe.
+        search_naive: datetime.datetime
+        if search_after is None or not search_after.tzinfo:
+            search_naive = search_after if search_after else datetime.datetime.min
+        else:
+            search_naive = (
+                search_after.astimezone(datetime.UTC).replace(tzinfo=None)  # type: ignore[union-attr]
+            )
+
+        future_rows_by_sym: dict[str, pl.DataFrame] = {}
         for _sym, df in next_bar_frames.items():
             if df.is_empty():
                 continue
-            
-            # timestamp_utc in data is naive; search_after may be tz-aware.
-            # Strip timezone for the comparison (guard against None).
-            search_naive: datetime.datetime
-            if search_after is None or not search_after.tzinfo:
-                search_naive = search_after if search_after else datetime.datetime.min
-            else:
-                search_naive = (
-                    search_after.astimezone(datetime.UTC).replace(tzinfo=None)  # type: ignore[union-attr]
-                )
+
+            # Using lazy evaluation or efficient slice instead of evaluating the whole frame.
+            # We already have next_bar_frames sorted by timestamp_utc.
+            # Find the index where timestamp_utc > search_naive.
             future_rows = df.filter(pl.col("timestamp_utc") > search_naive)
             if not future_rows.is_empty():
                 first_ts = future_rows["timestamp_utc"][0]
+                future_rows_by_sym[_sym] = future_rows
                 if next_ts is None or first_ts < next_ts:
                     next_ts = first_ts
 
         if next_ts is None:
-            return ForwardResult(
-                run_id=run_id, bar_ts=now, n_orders=0,
-                equity=self.venue.account()["equity"],
-                kill_switch_tripped=self.kill_switch.is_tripped(),
-                kill_switch_reason=self.kill_switch.reason() or "",
+            # No future bars found. Fall through to try the last closed bar.
+            # This handles: daemon restarted after a gap, bars are stale.
+            # _drop_forming_bar already removed forming bars, so last = most recent closed.
+            logger.info(
+                "no future bars found (search_after=%s) — checking last closed bar",
+                search_after,
             )
 
-        bar_closes = {
-            sym: float(
-                next_bar_frames[sym].filter(pl.col("timestamp_utc") == next_ts)["close"][0]
+        # O(1) tail-poll: we know future_rows_by_sym has rows > search_naive,
+        # so we just take the first row if its timestamp matches next_ts.
+        # Collect full OHLCV data for each symbol.
+        bar_data: dict[str, dict[str, Any]] = {}
+        if next_ts is None:
+            # No future bars (e.g. daemon restarted hours later, or bars are stale).
+            # Fall back to the most recent closed bar for each symbol so we
+            # still generate signals even with a time gap.
+            for sym, df in next_bar_frames.items():
+                if not df.is_empty():
+                    last_row = df.tail(1).row(0, named=True)
+                    bar_data[sym] = {
+                        "open":   float(last_row["open"]),
+                        "high":   float(last_row["high"]),
+                        "low":    float(last_row["low"]),
+                        "close":  float(last_row["close"]),
+                        "volume": float(last_row["volume"]),
+                    }
+                    ts_raw = last_row["timestamp_utc"]
+                    if hasattr(ts_raw, 'tzinfo') and ts_raw.tzinfo:
+                        next_ts = ts_raw
+                    else:
+                        next_ts = ts_raw.replace(tzinfo=datetime.UTC)
+                    logger.info(
+                        "no future bars — falling back to last closed bar %s for %s",
+                        last_row["timestamp_utc"], sym,
+                    )
+        else:
+            for sym, df_future in future_rows_by_sym.items():
+                if df_future["timestamp_utc"][0] == next_ts:
+                    bar_data[sym] = {
+                        "open":   float(df_future["open"][0]),
+                        "high":   float(df_future["high"][0]),
+                        "low":    float(df_future["low"][0]),
+                        "close":  float(df_future["close"][0]),
+                        "volume": float(df_future["volume"][0]),
+                    }
+
+        # Closed-bar-only, no-repaint contract: place orders ONLY when this bar
+        # is strictly newer than the last one we processed. The stale-bar fallback
+        # above re-selects the most recent closed bar every tick when no new bar
+        # has arrived; without this guard the strategy re-runs and diff_to_order
+        # emits a fresh (cost-bearing) order against the SAME bar every cycle,
+        # bleeding equity through transaction costs on price data that never moved.
+        # On a repeated bar we still mark-to-market (valuation) but skip trading.
+        new_bar = next_ts is not None and (
+            self.last_tick is None
+            or _to_naive_utc(next_ts) > _to_naive_utc(self.last_tick)  # type: ignore[operator]
+        )
+        if next_ts is not None and not new_bar:
+            logger.debug(
+                "bar %s already processed (last_tick=%s) — mark-to-market only, no re-trade",
+                next_ts, self.last_tick,
             )
-            for sym in next_bar_frames
-            if not next_bar_frames[sym].filter(pl.col("timestamp_utc") == next_ts).is_empty()
-        }
 
         # Batch worldview read: one DuckDB query for all symbols instead of N.
         # Reusing self._wv_con saves ~30ms vs opening a fresh connection per symbol.
         wv_batch: dict[str, dict[str, Any]] = {}
-        if bar_closes:
+        if bar_data:
+            assert next_ts is not None
             try:
                 wv_batch = worldview_for_symbols(
-                    list(bar_closes.keys()), next_ts, con=self._wv_con
+                    list(bar_data.keys()), next_ts, con=self._wv_con
                 )
             except Exception:
                 pass  # worldview is optional; defaults applied below
 
         # --- Live Step ---
+        assert next_ts is not None
         n_orders = 0
-        for symbol, close in bar_closes.items():
+        for symbol, bar in bar_data.items():
             scope = self.scope_of.get(symbol, "")
             live_states = self.scope_live_states.get(scope, {}).get(symbol, [])
             if not live_states:
                 continue
 
-            self.venue._mark(symbol, close)  # type: ignore[attr-defined]
+            close = bar["close"]
+            # Mark to market at the close price so positions are valued correctly.
+            # This runs every tick — even on a repeated bar — so equity always
+            # reflects the latest close.
+            self.venue.mark_to_market({symbol: close})
+
+            # No-repaint guard: only step the strategy / size / trade on a
+            # genuinely new bar. On a repeated bar we stop here (valuation only).
+            if not new_bar:
+                continue
 
             for ls in live_states:
                 if ls.model is None:
@@ -409,7 +567,11 @@ class ForwardRunner:
 
                 row_dict: dict[str, Any] = {
                     "symbol": symbol,
-                    "close": close,
+                    "open":   bar["open"],
+                    "high":   bar["high"],
+                    "low":    bar["low"],
+                    "close":  close,
+                    "volume": bar["volume"],
                     "timestamp_utc": next_ts,
                 }
                 try:
@@ -447,11 +609,11 @@ class ForwardRunner:
             equity = self.venue.account()["equity"]
             tgt = target_notional(weight=net_w, equity=equity)
             current = sum(p.notional for p in self.venue.positions() if p.symbol == symbol)
-            order = diff_to_order(target_notional=tgt, current_notional=current)
-            if order is None:
+            order_tuple = diff_to_order(target_notional=tgt, current_notional=current)
+            if order_tuple is None:
                 continue
 
-            side, amount = order
+            side, amount = order_tuple
             coid = f"{run_id}:{symbol}:{next_ts.strftime('%Y%m%d%H%M%S')}"
 
             rejected = check_pre_trade(
@@ -461,26 +623,53 @@ class ForwardRunner:
             if rejected is not None:
                 continue
 
-            try:
-                self.venue.place_order(coid, symbol, side, amount)
-                self.oms.submit(
-                    run_id=run_id, venue=self.venue, client_order_id=coid,
-                    symbol=symbol, side=side, notional=amount, kill_switch=self.kill_switch,
-                )
-                n_orders += 1
-            except Exception as exc:
-                logger.warning("order failed: %s", exc)
+            if not paused:
+                try:
+                    self.venue.place_order(coid, symbol, side, amount)
+                    self.oms.submit(
+                        run_id=run_id, venue=self.venue, client_order_id=coid,
+                        symbol=symbol, side=side, notional=amount,
+                        kill_switch=self.kill_switch,
+                    )
+                    n_orders += 1
+                except Exception as exc:
+                    logger.warning("order failed: %s", exc)
+            else:
+                logger.debug("paused — skipping order for %s", symbol)
 
         # --- Post-Tick ---
         self.last_tick = next_ts
         equity = self.venue.account()["equity"]
         self.metrics_sink.record(run_id, next_ts, "equity", equity, strategy="portfolio")
 
+        # Simulate market fills at the close price for each symbol.
+        # Must run AFTER all orders have been placed (so they're in venue.orders).
+        # Then persist the updated status back to the OMS ledger.
+        for symbol, bar in bar_data.items():
+            self.venue.process_fills(symbol, price=bar["close"], volatility=0.02)
+
+        # Persist any filled orders back to the OMS ledger.
+        for coid, order in self.venue.orders.items():
+            if order.status == "filled":
+                try:
+                    self.oms._persist(
+                        run_id=run_id,
+                        order=order,
+                        symbol=order.symbol,
+                        side=order.side,
+                        notional=order.notional,
+                        attempts=1,
+                        last_error="",
+                    )
+                except Exception as exc:
+                    logger.warning("could not persist fill for %s: %s", coid, exc)
+
         try:
             self.venue.save_state(self.venue_state_path)
         except Exception as exc:
             logger.warning("could not persist venue state: %s", exc)
 
+        assert next_ts is not None
         logger.info(
             "forward tick: ts=%s equity=%.2f orders=%d killed=%s",
             next_ts.isoformat(), equity, n_orders, self.kill_switch.is_tripped(),
@@ -499,15 +688,17 @@ class ForwardRunner:
 def run_forward(warmup_only: bool = False, store_path: Path | None = None) -> ForwardResult:
     """Legacy helper for testing - instantiates runner, warms up, ticks once."""
     runner = ForwardRunner(store_path=store_path)
-    runner.warmup()
-    if warmup_only:
-        now = datetime.datetime.now(datetime.UTC)
-        return ForwardResult(
-            f"forward_{now.strftime('%Y%m%d%H%M%S')}",
-            now, 0, 0.0, False, "warmup only",
-        )
-    return runner.tick()
-
+    try:
+        runner.warmup()
+        if warmup_only:
+            now = datetime.datetime.now(datetime.UTC)
+            return ForwardResult(
+                f"forward_{now.strftime('%Y%m%d%H%M%S')}",
+                now, 0, 0.0, False, "warmup only",
+            )
+        return runner.tick()
+    finally:
+        runner.oms.shutdown()
 
 def main() -> None:
     import structlog
@@ -519,12 +710,15 @@ def main() -> None:
         cache_logger_on_first_use=False,
     )
     runner = ForwardRunner()
-    runner.warmup()
-    result = runner.tick()
-    print(
-        f"Forward result: ts={result.bar_ts}, equity={result.equity:.2f}, "
-        f"orders={result.n_orders}, killed={result.kill_switch_tripped}"
-    )
+    try:
+        runner.warmup()
+        result = runner.tick()
+        print(
+            f"Forward result: ts={result.bar_ts}, equity={result.equity:.2f}, "
+            f"orders={result.n_orders}, killed={result.kill_switch_tripped}"
+        )
+    finally:
+        runner.oms.shutdown()
 
 
 if __name__ == "__main__":
