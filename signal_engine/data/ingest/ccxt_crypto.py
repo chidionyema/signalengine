@@ -58,14 +58,21 @@ def ingest_binance_ohlcv(
     # Convert to UTC datetime.
     df = df.with_columns(pl.col("timestamp_ms").cast(pl.Datetime("ms")).alias("timestamp_utc"))
 
-    # Determine bar duration for `as_of` calculation.
-    # For daily crypto bars, `as_of` = `bar_close_time`.
-    # We add the timeframe duration to the open time.
-    if timeframe == "1d":
-        duration = datetime.timedelta(days=1)
-    else:
-        # Fallback if other timeframes are requested
-        duration = datetime.timedelta(days=1)
+    # Determine bar duration for `as_of` calculation: `as_of` = bar close time =
+    # bar open + one timeframe. CCXT timestamps are bar OPEN times, so a 1h bar
+    # opened at 12:00 only becomes known at 13:00. Hardcoding 1 day here (the old
+    # behaviour) mislabels intraday bars' availability; map the timeframe to its
+    # real duration instead.
+    _TF_DURATION = {
+        "1m": datetime.timedelta(minutes=1),
+        "5m": datetime.timedelta(minutes=5),
+        "15m": datetime.timedelta(minutes=15),
+        "30m": datetime.timedelta(minutes=30),
+        "1h": datetime.timedelta(hours=1),
+        "4h": datetime.timedelta(hours=4),
+        "1d": datetime.timedelta(days=1),
+    }
+    duration = _TF_DURATION.get(timeframe, datetime.timedelta(days=1))
 
     df = df.with_columns(
         symbol=pl.lit(symbol),
