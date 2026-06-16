@@ -71,6 +71,63 @@ def _age(ts: datetime.datetime | None) -> str:
     return f"{m / 60:.1f}h ago"
 
 
+def _run_id_time(run_id: str | None) -> datetime.datetime | None:
+    """Parse the real bar/trade time from a daemon run_id.
+
+    Forward runs are named ``forward_YYYYMMDDHHMMSS`` — that embedded time is the
+    bar being processed and is the economically meaningful trade time. The row's
+    ``ts`` column is only the write time and is bursty (a batch of bars flushed in
+    the same instant), so it is NOT a usable trade time. Returns None for legacy
+    run_ids (UUIDs, ``live_demo``) so callers can fall back to ``ts``.
+    """
+    if not run_id or not str(run_id).startswith("forward_"):
+        return None
+    stamp = str(run_id).split("_", 1)[1]
+    try:
+        return datetime.datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(
+            tzinfo=datetime.timezone.utc
+        )
+    except ValueError:
+        return None
+
+
+def last_trade_times() -> dict[str, datetime.datetime]:
+    """Most recent trade (bar) time per symbol, derived from run_id.
+
+    Used to stamp each open position with "when it last traded". Scans recent
+    fills and keeps the latest run_id-derived time seen per symbol.
+    """
+    import duckdb
+
+    out: dict[str, datetime.datetime] = {}
+    db = _DATA_STORE / "oms.duckdb"
+    if not db.exists():
+        return out
+    try:
+        with duckdb.connect(str(db), read_only=True) as con:
+            rows = con.execute(
+                """
+                SELECT symbol, run_id, ts
+                FROM oms_ledger
+                WHERE status = 'filled'
+                ORDER BY ts DESC
+                LIMIT 2000
+                """
+            ).fetchall()
+    except Exception:
+        return out
+    for sym, run_id, ts in rows:
+        t = _run_id_time(run_id)
+        if t is None and ts is not None:
+            t = ts if ts.tzinfo else ts.replace(tzinfo=datetime.timezone.utc)
+        if t is None:
+            continue
+        cur = out.get(str(sym))
+        if cur is None or t > cur:
+            out[str(sym)] = t
+    return out
+
+
 def system_status() -> dict:
     import duckdb
 
@@ -247,7 +304,14 @@ def venue_cash() -> float | None:
         return None
 
 
-def recent_fills() -> pd.DataFrame:
+def recent_fills(limit: int = 200) -> pd.DataFrame:
+    """Historic trade ledger across ALL runs (most recent first).
+
+    Previously this filtered to a single latest run_id, so it showed only one
+    rebalance cycle (a handful of orders). It now returns the full recent trade
+    history, with the real bar time parsed from run_id (the ts column is just a
+    bursty write time — see `_run_id_time`).
+    """
     import duckdb
 
     db = _DATA_STORE / "oms.duckdb"
@@ -256,29 +320,38 @@ def recent_fills() -> pd.DataFrame:
 
     try:
         with duckdb.connect(str(db), read_only=True) as con:
-            row = con.execute("SELECT run_id FROM oms_ledger ORDER BY ts DESC LIMIT 1").fetchone()
-            if not row:
-                return pd.DataFrame()
-            run_id = row[0]
-            
             df = con.execute(
                 """
-                SELECT ts, symbol, side, notional, fill_price, status
+                SELECT ts, run_id, symbol, side, notional, fill_price, status
                 FROM oms_ledger
-                WHERE run_id = ?
                 ORDER BY ts DESC
-                LIMIT 50
+                LIMIT ?
                 """,
-                [run_id]
+                [limit],
             ).df()
-
-        df["ts"] = pd.to_datetime(df["ts"]).dt.strftime("%H:%M:%S")
-        df["notional"] = df["notional"].apply(lambda x: f"${x:,.2f}" if x == x else "—")
-        df["fill_price"] = df["fill_price"].apply(lambda x: f"${x:,.2f}" if (x == x and x is not None) else "—")
-        df.columns = ["Time", "Symbol", "Side", "Notional", "Fill Price", "Status"]
-        return df
     except Exception:
         return pd.DataFrame()
+
+    if df.empty:
+        return df
+
+    def _when(row) -> str:
+        t = _run_id_time(row["run_id"])
+        if t is None:
+            ts = row["ts"]
+            return pd.to_datetime(ts).strftime("%b %d %H:%M") if ts is not None else "—"
+        return t.strftime("%b %d %H:%M")
+
+    out = pd.DataFrame()
+    out["Trade Time"] = df.apply(_when, axis=1)
+    out["Symbol"] = df["symbol"]
+    out["Side"] = df["side"]
+    out["Notional"] = df["notional"].apply(lambda x: f"${x:,.2f}" if x == x else "—")
+    out["Fill Price"] = df["fill_price"].apply(
+        lambda x: f"${x:,.2f}" if (x == x and x is not None) else "—"
+    )
+    out["Status"] = df["status"]
+    return out
 
 
 def load_account_summary() -> dict:
@@ -426,6 +499,7 @@ st.title("🎛  Signal Engine — Command Center")
 s = system_status()
 p = live_spot_prices()
 positions = compute_positions()
+last_traded = last_trade_times()
 tr = load_tracking_ratio()
 
 # Honest, timeframe-aware header. An hourly feed's newest CLOSED bar is always
@@ -642,9 +716,11 @@ with tab1:
             open_ret = (open_pnl / cost * 100) if cost else 0.0
             total_open_pnl += open_pnl
             total_cost += cost
+            _lt = last_traded.get(sym)
             pos_data.append({
                 "Symbol": sym,
                 "Side": pos.direction(),
+                "Last Trade": _lt.strftime("%b %d %H:%M") if _lt else "—",
                 "Notional ($)": notional,
                 "Weight": (notional / total_equity) * 100 if total_equity else 0.0,
                 "Entry": entry,
@@ -674,6 +750,10 @@ with tab1:
             column_config={
                 "Symbol": st.column_config.TextColumn("Asset"),
                 "Side": st.column_config.TextColumn("Side"),
+                "Last Trade": st.column_config.TextColumn(
+                    "Last Trade",
+                    help="Bar time of the most recent fill in this symbol (UTC)",
+                ),
                 "Notional ($)": st.column_config.NumberColumn("Notional Size", format="$%.2f"),
                 "Weight": st.column_config.ProgressColumn(
                     "Portfolio Weight",
@@ -754,9 +834,14 @@ with tab3:
 # TAB 4: EXECUTION HEALTH
 # =====================================================================
 with tab4:
-    st.subheader("📋 Order Ledger")
+    st.subheader("📋 Trade History")
+    st.caption(
+        "Most recent fills across all rebalance cycles (newest first). "
+        "'Trade Time' is the bar time parsed from the run_id — the actual decision "
+        "time — not the bursty write timestamp."
+    )
     fills_df = recent_fills()
-    
+
     if fills_df.empty:
         st.info("No fills logged.")
     else:
@@ -764,7 +849,7 @@ with tab4:
         def color_side(val):
             color = '#1f77b4' if val == 'buy' else '#d62728'
             return f'color: {color}'
-            
+
         st.dataframe(
             fills_df.style.map(color_side, subset=['Side']),
             width="stretch",
