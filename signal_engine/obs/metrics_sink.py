@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ._dbio import write_with_retry
+from ._dbio import to_naive_utc, write_with_retry
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS metrics (
@@ -32,6 +32,7 @@ class MetricsSink:
         write_with_retry(self._db, lambda con: con.execute(_SCHEMA))
 
     def record(self, run_id: str, ts, name: str, value: float, **tags: object) -> None:
+        ts = to_naive_utc(ts)
         write_with_retry(
             self._db,
             lambda con: con.execute(

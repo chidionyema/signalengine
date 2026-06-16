@@ -12,6 +12,7 @@ DuckDB errors are NOT ``OSError`` — they subclass ``duckdb.Error``.
 
 from __future__ import annotations
 
+import datetime
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,25 @@ T = TypeVar("T")
 
 _LOCK_HINT = "lock"
 
+
+def to_naive_utc(dt: datetime.datetime) -> datetime.datetime:
+    """Coerce a datetime to naive-UTC for storage in a DuckDB ``TIMESTAMP`` column.
+
+    DuckDB's ``TIMESTAMP`` is timezone-naive. Binding a tz-AWARE datetime to it
+    makes the Python client convert the instant to the *session local* timezone
+    and strip the tzinfo — so a 12:00 UTC heartbeat lands as 13:00 in BST, a +1h
+    skew that makes the dashboard read "last cycle in the future". The rest of
+    the engine stores naive-UTC (see store.py ``timestamp_utc``); this keeps the
+    obs DBs on that same convention so reads and writes line up.
+    """
+    if dt.tzinfo is not None:
+        return dt.astimezone(datetime.UTC).replace(tzinfo=None)
+    return dt
+
+
+def ensure_schema(db_path: Path, schema_sql: str) -> None:
+    """Execute schema_sql on db_path using write_with_retry."""
+    write_with_retry(db_path, lambda con: con.execute(schema_sql))
 
 def write_with_retry(
     db_path: Path,

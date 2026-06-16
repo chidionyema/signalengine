@@ -17,7 +17,7 @@ from pathlib import Path
 
 import duckdb
 
-from ._dbio import write_with_retry
+from ._dbio import to_naive_utc, write_with_retry
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS heartbeats (
@@ -39,6 +39,7 @@ class HealthMonitor:
         # lock. The table is created lazily on the first heartbeat() (the only writer).
 
     def heartbeat(self, job: str, ts, note: str = "") -> None:
+        ts = to_naive_utc(ts)
         def _write(con: duckdb.DuckDBPyConnection) -> None:
             con.execute(_SCHEMA)
             con.execute("INSERT INTO heartbeats VALUES (?, ?, ?)", [job, ts, note])
@@ -59,7 +60,9 @@ class HealthMonitor:
 
     def stale_jobs(self, ttl_hours: float = 25.0) -> list[str]:
         """Return job names whose last heartbeat is older than `ttl_hours`."""
-        cutoff = datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=ttl_hours)
+        cutoff = to_naive_utc(
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=ttl_hours)
+        )
         with duckdb.connect(str(self._db), read_only=True) as con:
             try:
                 rows = con.execute(
@@ -134,7 +137,7 @@ def health_check(
         or monitor.last_heartbeat("run_paper")
         or monitor.last_heartbeat("run_m1")
     )
-    
+
     # stale_jobs needs fixing too
     stale = monitor.stale_jobs(ttl_hours=ttl_hours)
 
