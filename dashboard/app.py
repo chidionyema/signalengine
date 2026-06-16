@@ -215,7 +215,7 @@ def live_prices() -> dict[str, float]:
     return out
 
 
-@st.cache_data(ttl=5, show_spinner=False)
+@st.cache_data(ttl=2, show_spinner=False)
 def live_spot_prices() -> dict[str, float]:
     """Live spot prices for marking open positions in real time.
 
@@ -500,6 +500,45 @@ def load_leaderboard() -> pd.DataFrame:
 
 st.title("🎛  Signal Engine — Command Center")
 
+# ── Live refresh control ────────────────────────────────────────────────────
+# The dashboard's refresh cadence is DELIBERATELY decoupled from the trading
+# cadence. The strategy decides on closed hourly bars (no repaint, no lookahead),
+# but the terminal re-marks the whole book against live spot every few seconds so
+# equity, exposure and P&L all move continuously — like a real trading screen.
+with st.sidebar:
+    st.header("📡 Live Feed")
+    live_on = st.toggle(
+        "Auto-refresh", value=True,
+        help="Re-mark the book against live spot on a timer. Independent of the "
+             "hourly trading cadence — purely a display refresh.",
+    )
+    refresh_s = st.slider(
+        "Refresh every (seconds)", min_value=2, max_value=60, value=5, step=1,
+        disabled=not live_on,
+        help="How often the screen re-marks to live spot. Trading still happens "
+             "only on closed bars.",
+    )
+    st.caption(
+        "Display refresh ≠ trade cadence. Trades fire on **closed bars**; this "
+        "slider only controls how fast the screen re-prices open positions."
+    )
+
+if live_on:
+    try:
+        from streamlit_autorefresh import st_autorefresh
+
+        st_autorefresh(interval=refresh_s * 1000, key="live_refresh")
+    except Exception:
+        # Fallback: full-page reload via a 0-height HTML timer if the helper is
+        # unavailable in this environment. Still decoupled from trade cadence.
+        import streamlit.components.v1 as _components
+
+        _components.html(
+            f"<script>setTimeout(function(){{window.parent.location.reload();}},"
+            f"{refresh_s * 1000});</script>",
+            height=0,
+        )
+
 # Load Global State.
 # `p` marks positions against LIVE SPOT (refreshes ~5s) so unrealized P&L moves
 # in real time, even though the strategy only trades on hourly closed bars.
@@ -566,7 +605,7 @@ with sc3:
 with sc4:
     btc_price = p.get("BTC/USDT")
     if btc_price:
-        st.metric("BTC", f"${btc_price:,.0f}", help="Last close from the OHLCV feed (may be stale — see feed status).")
+        st.metric("BTC (live)", f"${btc_price:,.0f}", help="Live spot ticker — refreshes on the dashboard cadence, independent of the hourly trade bar.")
 
 with sc5:
     n_active = sum(1 for pos in positions.values() if pos.direction() != "FLAT")
@@ -587,41 +626,55 @@ tab1, tab2, tab3, tab4 = st.tabs([
 # =====================================================================
 with tab1:
     acct = load_account_summary()
-    total_equity = acct["equity"]
-    ret_pct = acct["return_pct"]
     initial_cash = acct.get("initial", 10000.0)
     current_run = acct.get("run_id", "—")
     as_of = acct.get("as_of")
     session_start = acct.get("session_start")
 
+    # ── Live mark basis ──────────────────────────────────────────────────────
+    # Value the WHOLE book against current spot (`p` = live_spot_prices, ~2s cache)
+    # so equity, deployed capital and exposure all move every refresh — decoupled
+    # from the hourly trade cadence. Cash is fixed by the venue; equity = cash +
+    # Σ(units × live mark), so the scoreboard still cross-foots exactly. Falls back
+    # to the daemon's bar-close mark per symbol when a live tick is missing.
+    def _mark(pos: TrackedPosition) -> float:
+        return p.get(pos.symbol) or pos.mark_price or pos.avg_price
+
+    _cash = venue_cash()
+    _live_book_value = sum(pos.net_units * _mark(pos) for pos in positions.values())
+    if _cash is not None:
+        total_equity = _cash + _live_book_value
+    else:
+        total_equity = acct["equity"]
+    ret_pct = ((total_equity - initial_cash) / initial_cash * 100.0) if initial_cash else 0.0
+
     # 1. The Narrative Headline
     st.markdown("### 🎙️ Executive Summary")
 
-    # Provenance line — every number on this page comes from the live daemon's
-    # equity series in obs.duckdb. Show how fresh it is so it never feels fake.
-    prov = f"📌 Live equity **as of {_age(as_of)}**" if as_of else "📌 No live equity logged yet"
+    # Provenance line — equity is the live venue cash + the open book marked to
+    # current spot (re-priced every refresh), so it moves continuously. The
+    # daemon's last closed-bar tick is shown separately for trade-cadence context.
+    prov = "📌 Equity **marked to live spot** (re-prices every refresh)"
+    if as_of:
+        prov += f" · last bar tick {_age(as_of)}"
     if session_start is not None:
         prov += f" · session since **{session_start.strftime('%b %d %H:%M')}** at ${initial_cash:,.0f}"
     prov += f" · run `{current_run}`"
     st.caption(prov)
     
-    # Calculate Exposure — marked at the daemon's bar-close price (pos.mark_price),
-    # the SAME basis as Equity and Cash, so the headline scoreboard cross-foots
-    # exactly: Available Cash − Deployed Capital = Total Equity. (Live-spot marking
-    # is intentionally confined to the Open P&L tile and Current Book below.)
+    # Calculate Exposure — marked at the SAME live-spot basis as Equity and Cash,
+    # so the headline scoreboard cross-foots exactly (cash + Σ units×mark = equity)
+    # AND moves in real time. `_mark` falls back to the daemon's bar-close mark when
+    # a live tick is missing.
     active_pos = {
         sym: pos for sym, pos in positions.items()
         if pos.direction() != "FLAT"
     }
-    gross_exposure = sum(pos.notional_value(pos.mark_price) for pos in active_pos.values())
+    gross_exposure = sum(abs(pos.net_units) * _mark(pos) for pos in active_pos.values())
     exposure_pct = (gross_exposure / total_equity) * 100 if total_equity > 0 else 0.0
 
-    # Determine net direction
-    net_exposure = sum(
-        pos.notional_value(pos.mark_price) if pos.direction() == "LONG"
-        else -pos.notional_value(pos.mark_price)
-        for pos in active_pos.values()
-    )
+    # Net (signed) exposure on the same live basis.
+    net_exposure = sum(pos.net_units * _mark(pos) for pos in active_pos.values())
     # Stance must agree with the Deployed Capital number shown below: if any
     # meaningful exposure exists it is NOT "in cash". Reserve the cash label for
     # a genuinely flat book (< 0.5% of equity deployed).
