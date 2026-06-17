@@ -36,29 +36,32 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-import logging
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
+import numpy as np
 import polars as pl
 
 from signal_engine.config import get_settings
 from signal_engine.costs.cost_model import CostModel
 from signal_engine.data.live_feed import _drop_forming_bar
 from signal_engine.data.store import read_ohlcv_many
-from signal_engine.execution.killswitch import KillSwitch
+from signal_engine.execution.killswitch import KillSwitch, check_drawdown_killswitch
 from signal_engine.execution.oms import OMS
 from signal_engine.execution.paper import PaperVenue
 from signal_engine.execution.pretrade import check_pre_trade
+from signal_engine.execution.stoploss import positions_to_flatten
 from signal_engine.features.llm_cache import calculate_llm_sentiment
 from signal_engine.features.read_worldview import worldview_for_symbols
+from signal_engine.obs.bayesian import get_prior, update_prior
+from signal_engine.obs.logging import get_logger
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.portfolio.sizing import diff_to_order, target_notional
 from signal_engine.research.fit_store import FitStore, FittedModel
 from signal_engine.strategies import registry
 
-logger = logging.getLogger(__name__)
+logger = get_logger("run_forward")
 
 
 def _to_naive_utc(dt: datetime.datetime | None) -> datetime.datetime | None:
@@ -117,7 +120,13 @@ class StrategyLiveState:
 # ---------------------------------------------------------------------------
 
 class ForwardRunner:
-    """Maintains the incremental state of the forward execution loop across ticks."""
+    """Maintains the incremental state of the forward execution loop across ticks.
+
+    NOTE: The promotion gate (validation/promotion.py) runs as a separate nightly daemon
+    cycle, not in-process with tick().  A strategy promoted to LIVE_SIGNAL mid-session
+    is NOT detected until the next daemon restart + warmup().  For intra-session
+    promotion, call ForwardRunner.restart() after the promotion gate runs.
+    """
 
     def __init__(self, store_path: Path | None = None) -> None:
         # Load all strategy library strategies before any strategy lookup.
@@ -135,6 +144,11 @@ class ForwardRunner:
         self.warmup_end: datetime.datetime | None = None
         self.last_tick: datetime.datetime | None = None
 
+        # Per-position stop-loss tracking (mirrors run_paper.py step (c)).
+        # entry_prices[symbol] = fill price, sides[symbol] = "long" | "short".
+        self.entry_prices: dict[str, float] = {}
+        self.sides: dict[str, str] = {}
+
         self.cost_model = CostModel(self.settings.costs)
         # Use PaperVenue directly for internal_sim to avoid importing all venue brokers
         # (BinanceLive/BinanceTestnet add ~5s to module import time).
@@ -143,7 +157,12 @@ class ForwardRunner:
             cost_model=self.cost_model,
         )
         self.kill_switch = KillSwitch()
-        self.oms = OMS(self.store_path)
+        from signal_engine.reconciliation.recon import ReconciliationState
+        self.recon_state = ReconciliationState()
+        # Initial success to allow first tick
+        self.recon_state.record_success()
+        
+        self.oms = OMS(self.store_path, recon_state=self.recon_state)
         self.metrics_sink = MetricsSink(self.store_path)
         self.venue_state_path = self.store_path / "venue_state.json"
         from signal_engine.reconciliation.recon import ShadowTracker
@@ -384,18 +403,15 @@ class ForwardRunner:
         internal_positions = {p.symbol: p.notional for p in self.venue.positions()}
 
         # For Tracking Ratio, we need the expected return from the fitted models.
-        # This is a simplification: we'll use the weighted average OOS sharpe scaled to 1 day.
-        # In a real system, we'd use the precise OOS return series from FitStore.
+        # TODO(audit): placeholder — replace with actual OOS return series from
+        # FitStore.get_oos_returns() when implemented.  The current 1bp/day placeholder
+        # makes the tracking ratio (paper P&L / backtest expected) meaningless for the
+        # promotion gate's drift detection.
         expected_daily_ret = 0.0
         for m in self.all_models:
-            # daily_ret ~ sharpe * daily_vol / sqrt(365)
-            # here we just use a placeholder daily_target_ret
-            expected_daily_ret += m.weight * 0.0001 # 1bp/day placeholder
+            expected_daily_ret += m.weight * 0.0001  # 1bp/day placeholder
 
-        # Realised daily return (approximate from equity delta)
-        # In M1/M4, we'd track this precisely.
-        # We'd need the previous day's equity to calculate a real return.
-        # For M1-ready, we'll log it as 0 if unknown.
+        # TODO(audit): realised return also needs actual equity tracking.
         paper_ret = 0.0
 
         report = run_full_reconciliation(
@@ -419,6 +435,8 @@ class ForwardRunner:
                 kill_switch_tripped=True,
                 kill_switch_reason=self.kill_switch.reason() or "recon_failure",
             )
+        else:
+            self.recon_state.record_success()
 
         # Poll next bar since our last check
         timeframe = cfg.live_feed.timeframe
@@ -541,9 +559,85 @@ class ForwardRunner:
             except Exception:
                 pass  # worldview is optional; defaults applied below
 
-        # --- Live Step ---
+        # --- Mark-to-Market & Risk Gates (every tick, even repeated bars) ---
         assert next_ts is not None
         n_orders = 0
+
+        # (a) Mark-to-market all symbols at their close prices.
+        for symbol, bar in bar_data.items():
+            self.venue.mark_to_market({symbol: bar["close"]})
+
+        # (b) Drawdown kill-switch check — same as run_paper.py step (b).
+        if not self.kill_switch.is_tripped():
+            caps = self.settings.risk.caps
+            check_drawdown_killswitch(
+                self.kill_switch,
+                equity=float(self.venue.account()["equity"]),
+                peak_equity=self.venue.peak_equity,
+                threshold=caps.portfolio_dd_killswitch,
+            )
+
+        halted = self.kill_switch.is_tripped()
+
+        # (c) Stop-loss — fire even while halted; de-risking is always permitted.
+        marks = {s: bar_data[s]["close"] for s in bar_data}
+        to_flatten = positions_to_flatten(
+            entries=self.entry_prices,
+            marks=marks,
+            sides=self.sides,
+            stop_pct=self.settings.risk.caps.stop_loss_pct,
+        )
+        for symbol in to_flatten:
+            signed = sum(
+                p.notional for p in self.venue.positions() if p.symbol == symbol
+            )
+            if signed == 0.0 or symbol not in bar_data:
+                continue
+            side: Literal["buy", "sell"] = "sell" if signed > 0 else "buy"
+            coid_sl = f"{run_id}:sl:{symbol}:{next_ts.strftime('%Y%m%d%H%M%S')}"
+            rejected = check_pre_trade(
+                venue=self.venue, kill_switch=self.kill_switch,
+                client_order_id=coid_sl, symbol=symbol, side=side,
+                notional=abs(signed),
+            )
+            if rejected is not None:
+                logger.warning("stop-loss order rejected: %s %s", symbol, rejected.status)
+                continue
+            try:
+                self.venue.place_order(coid_sl, symbol, side, abs(signed))
+                self.venue.process_fills(symbol, price=bar_data[symbol]["close"],
+                                         volatility=0.02)
+                n_orders += 1
+                self.entry_prices.pop(symbol, None)
+                self.sides.pop(symbol, None)
+                logger.info("stop-loss flatten: symbol=%s notional=%.2f", symbol, abs(signed))
+            except Exception as exc:
+                logger.warning("stop-loss order failed: %s %s", symbol, exc)
+
+        # While halted we mark only; do not open or resize toward targets.
+        if halted:
+            logger.warning("kill-switch tripped; skipping strategy targets")
+            self.last_tick = next_ts
+            equity = float(self.venue.account()["equity"])
+            return ForwardResult(
+                run_id=run_id, bar_ts=next_ts, n_orders=n_orders,
+                equity=equity,
+                kill_switch_tripped=True,
+                kill_switch_reason=self.kill_switch.reason() or "",
+            )
+
+        # --- Strategy Step & Order Placement (new bars only, not halted) ---
+        if not new_bar:
+            # Repeated bar: valuation only, skip trading.
+            self.last_tick = next_ts
+            equity = float(self.venue.account()["equity"])
+            return ForwardResult(
+                run_id=run_id, bar_ts=next_ts, n_orders=n_orders,
+                equity=equity,
+                kill_switch_tripped=False,
+                kill_switch_reason="",
+            )
+
         for symbol, bar in bar_data.items():
             scope = self.scope_of.get(symbol, "")
             live_states = self.scope_live_states.get(scope, {}).get(symbol, [])
@@ -551,15 +645,6 @@ class ForwardRunner:
                 continue
 
             close = bar["close"]
-            # Mark to market at the close price so positions are valued correctly.
-            # This runs every tick — even on a repeated bar — so equity always
-            # reflects the latest close.
-            self.venue.mark_to_market({symbol: close})
-
-            # No-repaint guard: only step the strategy / size / trade on a
-            # genuinely new bar. On a repeated bar we stop here (valuation only).
-            if not new_bar:
-                continue
 
             for ls in live_states:
                 if ls.model is None:
@@ -597,9 +682,13 @@ class ForwardRunner:
                 row_dict["wv_shift"] = wv["wv_shift"]
                 row_dict["wv_regime"] = wv["wv_regime"]
 
+                # Bayesian prior adjustment (centered at 1.0 = no adjustment).
+                mu_prior, _ = get_prior(ls.strategy_name, wv["wv_regime"])
+                bayesian_scale = 1.0 + np.clip(mu_prior, -0.5, 0.5)
+
                 w, new_state = ls.strategy.step(row_dict, ls.state, ls.model.params)
                 ls.state = new_state
-                ls.last_weight = w
+                ls.last_weight = w * bayesian_scale
 
             def _model_weight(ls: StrategyLiveState) -> float:
                 return ls.model.weight if ls.model else 0.0
@@ -610,10 +699,6 @@ class ForwardRunner:
             tgt = target_notional(weight=net_w, equity=equity)
             current = sum(p.notional for p in self.venue.positions() if p.symbol == symbol)
             order_tuple = diff_to_order(target_notional=tgt, current_notional=current)
-            # Per-symbol decision trace: the net signal weight, the equity-scaled
-            # target, the current position and what the engine decided. This is the
-            # answer to "how are signals generated / why isn't it trading" — e.g.
-            # net_w=+0.0000 -> target 0 -> no order means the strategy is neutral.
             logger.info(
                 "signal: %s net_w=%+.4f target=%.2f current=%.2f -> %s",
                 symbol, net_w, tgt, current,
@@ -641,8 +726,19 @@ class ForwardRunner:
                         run_id=run_id, venue=self.venue, client_order_id=coid,
                         symbol=symbol, side=side, notional=amount,
                         kill_switch=self.kill_switch,
+                        bar_close_time=next_ts,
                     )
                     n_orders += 1
+                    # Track entry for stop-loss.
+                    new_signed = sum(
+                        p.notional for p in self.venue.positions() if p.symbol == symbol
+                    )
+                    if new_signed == 0.0:
+                        self.entry_prices.pop(symbol, None)
+                        self.sides.pop(symbol, None)
+                    else:
+                        self.entry_prices[symbol] = close
+                        self.sides[symbol] = "long" if new_signed > 0 else "short"
                 except Exception as exc:
                     logger.warning("order failed: %s", exc)
             else:
@@ -653,11 +749,57 @@ class ForwardRunner:
         equity = self.venue.account()["equity"]
         self.metrics_sink.record(run_id, next_ts, "equity", equity, strategy="portfolio")
 
+        # 2. Granular Strategy-Level Attribution.
+        # Allocate idle cash proportionally to each symbol's position size so per-symbol
+        # equity curves reflect actual capital at risk, not a naive even split.
+        total_abs_notional = sum(
+            abs(p.notional) for p in self.venue.positions()
+        )
+        for symbol, bar in bar_data.items():
+            scope = self.scope_of.get(symbol, "")
+            live_states = self.scope_live_states.get(scope, {}).get(symbol, [])
+            for ls in live_states:
+                qty = self.venue._qty.get(symbol, 0.0)
+                symbol_notional = abs(qty * bar["close"])
+                # Allocate cash proportionally to position size; unallocated cash to portfolio.
+                cash_share = (
+                    (symbol_notional / total_abs_notional) * self.venue.cash
+                    if total_abs_notional > 0
+                    else self.venue.cash / max(len(bar_data), 1)
+                )
+                symbol_val = (qty * bar["close"])
+                self.metrics_sink.record(
+                    run_id, next_ts, "equity",
+                    symbol_val + cash_share,
+                    strategy=ls.strategy_name,
+                    instrument=symbol,
+                )
+
+        # 3. Aggregate Strategy Class Record
+        strat_totals: dict[str, float] = {}
+        for scope_states in self.scope_live_states.values():
+            for _sym, states in scope_states.items():
+                for ls in states:
+                    strat_totals[ls.strategy_name] = strat_totals.get(ls.strategy_name, 0.0) + 1.0
+        for s_name in strat_totals:
+            self.metrics_sink.record(run_id, next_ts, "scaffold_alive", 1.0, strategy=s_name)
+
         # Simulate market fills at the close price for each symbol.
         # Must run AFTER all orders have been placed (so they're in venue.orders).
         # Then persist the updated status back to the OMS ledger.
         for symbol, bar in bar_data.items():
             self.venue.process_fills(symbol, price=bar["close"], volatility=0.02)
+
+            # Bayesian active learning: update prior ONLY on new bars (not repeated),
+            # so the same observation doesn't artificially tighten the prior variance.
+            if not new_bar:
+                continue
+            scope = self.scope_of.get(symbol, "")
+            current_regime = wv_batch.get(symbol, {}).get("wv_regime", "NEUTRAL")
+            live_states = self.scope_live_states.get(scope, {}).get(symbol, [])
+            for ls in live_states:
+                asset_ret = (bar["close"] / bar.get("open", bar["close"])) - 1.0
+                update_prior(ls.strategy_name, current_regime, asset_ret)
 
         # Persist any filled orders back to the OMS ledger.
         for coid, order in self.venue.orders.items():
@@ -713,6 +855,8 @@ def run_forward(warmup_only: bool = False, store_path: Path | None = None) -> Fo
         runner.oms.shutdown()
 
 def main() -> None:
+    import logging
+
     import structlog
 
     structlog.configure(

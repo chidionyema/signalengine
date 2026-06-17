@@ -1,0 +1,16 @@
+{
+  "name": "signal-engine",
+  "description": "Systematic Signal Engine - trading daemon + dashboard",
+  "billing": {
+    "deploymentPlan": "micro"
+  },
+  "deployment": {
+    "instances": 1,
+    "externalImage": {
+      "image": "ghcr.io/${GITHUB_REPOSITORY}:latest"
+    }
+  },
+  "vcs": {
+    "branch": "main"
+  }
+}

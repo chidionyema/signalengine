@@ -6,6 +6,10 @@ from typing import Any
 import polars as pl
 
 from signal_engine.features.numeric import calculate_momentum, calculate_realized_volatility
+from signal_engine.features.read_worldview import (
+    apply_worldview_to_step_weight,
+    apply_worldview_to_target_weights,
+)
 from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
@@ -74,7 +78,7 @@ class TimeSeriesMomentum(Strategy[TSMomentumState]):
                 weight = max(-1.0, min(1.0, weight))
                 targets[symbol] = weight
 
-        return targets
+        return apply_worldview_to_target_weights(targets, features)
 
     def initial_state(self) -> TSMomentumState:
         return TSMomentumState()
@@ -82,6 +86,14 @@ class TimeSeriesMomentum(Strategy[TSMomentumState]):
     def step(
         self, row: dict[str, Any], state: TSMomentumState, params: dict[str, Any]
     ) -> tuple[float, TSMomentumState]:
+        """Incremental momentum from a rolling close deque.
+
+        NOTE: deque index [0] is approximately `lookback` bars ago and [-1] is current.
+        This assumes bars arrive in perfect chronological order with no gaps. In live
+        mode with missing bars, the deque-time offset drifts from calendar-time offset,
+        silently miscomputing momentum. A timestamp-keyed ring buffer would be more
+        robust for production.
+        """
         lookback = params.get("lookback", self.meta.params["lookback"])
         state.closes.append(row["close"])
         if len(state.closes) > lookback + 1:
@@ -90,4 +102,4 @@ class TimeSeriesMomentum(Strategy[TSMomentumState]):
             return 0.0, state
         momentum = state.closes[-1] / state.closes[0] - 1.0
         weight = 1.0 if momentum > 0 else -1.0 if momentum < 0 else 0.0
-        return max(-1.0, min(1.0, weight)), state
+        return apply_worldview_to_step_weight(max(-1.0, min(1.0, weight)), row), state

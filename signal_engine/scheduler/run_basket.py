@@ -29,6 +29,9 @@ from signal_engine.obs.logging import configure_logging, get_logger
 from signal_engine.portfolio.risk import correlation_combine
 from signal_engine.signals.output import Signal, TrackRecord
 from signal_engine.strategies import registry
+from signal_engine.validation.deflated_sharpe import (
+    deflated_sharpe_ratio,
+)
 from signal_engine.validation.metrics import ANN_FACTOR
 from signal_engine.validation.trial_log import log_trial
 from signal_engine.validation.walkforward import walk_forward
@@ -110,6 +113,9 @@ def _evaluate_strategies(
     for strat in registry.instantiate_all(family=None):
         best: dict[str, Any] | None = None
         best_score = -float("inf")
+        
+        # Pillar C: Track all trial results to compute DSR
+        all_scores: list[float] = []
 
         for params in _sweep_params(strat.meta.param_ranges):
             wf = walk_forward(
@@ -123,14 +129,38 @@ def _evaluate_strategies(
             )
             if len(wf.oos_returns) == 0:
                 continue
-            score = wf.oos_metrics.get("sharpe", 0.0)
+            
+            score = float(wf.oos_metrics.get("sharpe", 0.0))
+            all_scores.append(score)
             log_trial("basket", strat.meta.name, params, "sharpe", score, None)
+            
             if score > best_score:
                 best_score = score
-                best = {"returns": wf.oos_returns, "params": params}
+                best = {
+                    "returns": wf.oos_returns, 
+                    "params": params,
+                    "raw_sharpe": score,
+                    "skew": wf.oos_metrics.get("skew", 0.0),
+                    "kurtosis": wf.oos_metrics.get("kurtosis", 3.0),
+                    "n_samples": len(wf.oos_returns),
+                }
 
         if best is None:
             continue
+
+        # Pillar C: Compute True Deflated Sharpe Ratio (DSR)
+        n_trials = len(all_scores)
+        variance_trials = float(np.var(all_scores)) if n_trials > 1 else 0.0
+        
+        dsr = deflated_sharpe_ratio(
+            observed_sharpe=best["raw_sharpe"],
+            n_trials=n_trials,
+            variance_trials=variance_trials,
+            skew=best["skew"],
+            kurtosis=best["kurtosis"],
+            n_samples=best["n_samples"],
+        )
+        best["deflated_sharpe"] = dsr
 
         feats = strat.features(df, as_of=as_of)
         target = strat.target_position(feats, best["params"])
@@ -183,12 +213,13 @@ def _emit_signal(
     # Pick the strategy with the largest |weight| in the combine for the provenance
     # track record. The OOS series is the best-param series from the walk-forward.
     best_name = max(combined, key=lambda k: abs(combined[k]))
-    rets = np.array(strategy_results[best_name]["returns"])
+    best_strat_res = strategy_results[best_name]
+    rets = np.array(best_strat_res["returns"])
     if len(rets) < 2:
         return None
-    sharpe = float(rets.mean() / max(rets.std(ddof=1), 1e-12) * _ANN)
+    
     tr = TrackRecord(
-        out_of_sample_sharpe_deflated=sharpe,
+        out_of_sample_sharpe_deflated=float(best_strat_res["deflated_sharpe"]),
         hit_rate=float((rets > 0).mean()),
         max_dd=_max_drawdown(rets),
         n_trades=int(len(rets)),

@@ -10,6 +10,10 @@ from typing import Any
 import polars as pl
 
 from signal_engine.features.numeric import calculate_momentum
+from signal_engine.features.read_worldview import (
+    apply_worldview_to_step_weight,
+    apply_worldview_to_target_weights,
+)
 from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
@@ -63,7 +67,7 @@ class ShortTermReversal(Strategy[ShortTermReversalState]):
             else:
                 weight = max(-1.0, min(1.0, -m * 20.0))
                 targets[row["symbol"]] = weight
-        return targets
+        return apply_worldview_to_target_weights(targets, features)
 
     def initial_state(self) -> ShortTermReversalState:
         return ShortTermReversalState()
@@ -83,4 +87,4 @@ class ShortTermReversal(Strategy[ShortTermReversalState]):
             m = close / state.closes[0] - 1.0
             weight = max(-1.0, min(1.0, -m * 20.0))
 
-        return weight, state
+        return apply_worldview_to_step_weight(weight, row), state

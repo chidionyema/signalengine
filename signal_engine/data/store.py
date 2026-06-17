@@ -78,7 +78,10 @@ def write_ohlcv(
     # For idempotency, write the entire frame. In production, we'd upsert.
     file_path = partition_dir / "data.parquet"
 
-    # Sort and deduplicate before writing
+    # Sort and deduplicate before writing.
+    # NOTE: this writes directly to the target path (not atomic). This function is
+    # intended for offline use (backfill, migration, tests). The live hot path uses
+    # `_merge_write` in live_feed.py which IS atomic (tempfile + os.replace).
     df = _normalise_naive_utc(df)
     df = df.sort("timestamp_utc").unique(subset=["timestamp_utc"], keep="last")
     df.write_parquet(file_path)

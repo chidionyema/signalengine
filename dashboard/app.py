@@ -12,8 +12,76 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pandas as pd
+import plotly.graph_objects as go
 import polars as pl
 import streamlit as st
+
+import streamlit.components.v1 as components
+
+# =====================================================================
+# REAL-TIME SSE UI INJECTION
+# =====================================================================
+def inject_sse_listener():
+    components.html(
+        '''
+        <div id="sse-status" style="font-family: sans-serif; font-size: 12px; color: #666; padding: 5px;">
+            📡 SSE Connection: <span id="status-indicator">Connecting...</span>
+        </div>
+        
+        <script>
+            // Target elements in the Streamlit DOM by finding text nodes that contain our placeholders
+            function updateMetric(label, newValue, newDelta, isPositive) {
+                const elements = window.parent.document.querySelectorAll('[data-testid="stMetricValue"]');
+                const labels = window.parent.document.querySelectorAll('[data-testid="stMetricLabel"]');
+                
+                for(let i=0; i < labels.length; i++) {
+                    if(labels[i].innerText.includes(label)) {
+                        elements[i].innerText = newValue;
+                        
+                        // Update Delta if exists
+                        const deltaElements = window.parent.document.querySelectorAll('[data-testid="stMetricDelta"]');
+                        if (deltaElements[i] && newDelta) {
+                             deltaElements[i].innerHTML = `
+                                <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="currentColor" xmlns="http://www.w3.org/2000/svg" color="${isPositive ? 'rgb(9, 171, 59)' : 'rgb(255, 43, 43)'}" class="eyeqlp51 st-emotion-cache-1n1j0e6 ex0cdmw0"><path fill="none" d="M0 0h24v24H0V0z"></path><path d="${isPositive ? 'M4 12l1.41 1.41L11 7.83V20h2V7.83l5.58 5.59L20 12l-8-8-8 8z' : 'M20 12l-1.41-1.41L13 16.17V4h-2v12.17l-5.58-5.59L4 12l8 8 8-8z'}"></path></svg>
+                                <div data-testid="stMetricDeltaText" class="st-emotion-cache-11r0fvh e1129bhe0">${newDelta}</div>
+                             `;
+                        }
+                    }
+                }
+            }
+
+            const evtSource = new EventSource("http://localhost:8000/stream");
+            
+            evtSource.onopen = function() {
+                document.getElementById("status-indicator").innerText = "LIVE 🟢";
+                document.getElementById("status-indicator").style.color = "green";
+            };
+            
+            evtSource.onmessage = function(event) {
+                const data = JSON.parse(event.data);
+                
+                const formatMoney = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+                
+                updateMetric("Portfolio Equity", formatMoney.format(data.equity), null, true);
+                
+                const isPos = data.session_pnl >= 0;
+                const sign = isPos ? '+' : '';
+                // Delta calculation assumes $10k start for now
+                const pct = (data.session_pnl / 10000.0) * 100;
+                
+                updateMetric("Session P&L", formatMoney.format(data.session_pnl), `${sign}${pct.toFixed(2)}% since start`, isPos);
+                updateMetric("BTC (live)", formatMoney.format(data.btc_price), null, true);
+            };
+            
+            evtSource.onerror = function() {
+                document.getElementById("status-indicator").innerText = "DISCONNECTED 🔴";
+                document.getElementById("status-indicator").style.color = "red";
+            };
+        </script>
+        ''',
+        height=40,
+    )
+
 from pydantic import ValidationError
 
 from signal_engine.config import (
@@ -29,6 +97,59 @@ st.set_page_config(
     page_title="Signal Engine — Command Center",
     page_icon="🎛",
     layout="wide",
+)
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Dark Trading-Terminal Theme (CSS Injection)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_DARK_CSS = """
+<style>
+    :root {
+        --bg-primary: #0d1117;
+        --bg-secondary: #161b22;
+        --bg-tertiary: #21262d;
+        --border: #30363d;
+        --text-primary: #e6edf3;
+        --text-secondary: #8b949e;
+        --text-muted: #484f58;
+        --accent-green: #3fb950;
+        --accent-red: #f85149;
+        --accent-blue: #58a6ff;
+        --accent-yellow: #d2991d;
+        --accent-purple: #a371f7;
+        --font-mono: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+        --font-sans: 'Inter', -apple-system, system-ui, sans-serif;
+        --radius: 8px;
+        --shadow: 0 2px 8px rgba(0,0,0,0.3);
+    }
+    .stApp { background-color: var(--bg-primary); }
+    .main .block-container { padding-top: 1rem; }
+    html, body, [class*="css"] { font-family: var(--font-sans); color: var(--text-primary); }
+    h1, h2, h3, h4, h5, h6 { color: var(--text-primary) !important; font-weight: 600; }
+    p, span, div, label { color: var(--text-primary); }
+    .stCaption { color: var(--text-secondary) !important; }
+    [data-testid="stMetricValue"] { font-family: var(--font-mono); font-size: 1.8rem !important; font-weight: 600; color: var(--text-primary); }
+    [data-testid="stMetricLabel"] { font-family: var(--font-sans); color: var(--text-secondary); }
+    .stDataFrame { border: 1px solid var(--border); border-radius: 8px; }
+    .stTabs [data-baseweb="tab-list"] { gap: 2px; background-color: var(--bg-secondary); border-radius: 8px; padding: 4px; }
+    .stTabs [data-baseweb="tab"] { color: var(--text-secondary); background-color: transparent; border-radius: 6px; padding: 8px 16px; }
+    .stTabs [aria-selected="true"] { background-color: var(--bg-tertiary) !important; color: var(--text-primary) !important; }
+    .stButton > button { background-color: var(--bg-tertiary); color: var(--text-primary); border: 1px solid var(--border); border-radius: 8px; }
+    .stButton > button:hover { border-color: var(--accent-blue); color: var(--accent-blue); }
+    [data-testid="stSidebar"] { background-color: var(--bg-secondary); border-right: 1px solid var(--border); }
+    hr { border-color: var(--border); }
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: var(--bg-primary); }
+    ::-webkit-scrollbar-thumb { background: var(--bg-tertiary); border-radius: 4px; }
+</style>
+"""
+
+st.markdown(_DARK_CSS, unsafe_allow_html=True)
+
+_TITLE_HTML = (
+    "<h2 style='margin-bottom:0;color:var(--text-primary);'>"
+    "🎛 Signal Engine — Command Center</h2>"
 )
 
 _CACHE_TTL = int(os.environ.get("STREAMLIT_CACHE_TTL", "5"))
@@ -225,7 +346,6 @@ def live_prices() -> dict[str, float]:
     return out
 
 
-@st.cache_data(ttl=2, show_spinner=False)
 def live_spot_prices() -> dict[str, float]:
     """Live spot prices for marking open positions in real time.
 
@@ -504,6 +624,96 @@ def load_leaderboard() -> pd.DataFrame:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Plotly Chart Builders
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _build_equity_curve_chart(equity_df: pd.DataFrame, initial_cash: float) -> go.Figure:
+    """Dark-themed equity curve with session watermark."""
+    fig = go.Figure()
+    if equity_df.empty:
+        fig.add_annotation(text="No equity data yet", xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"color": "#8b949e", "size": 14})
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=300)
+        return fig
+    fig.add_trace(go.Scatter(x=equity_df["ts"], y=equity_df["equity"], mode="lines", name="Equity", line={"color": "#58a6ff", "width": 2}, fill="tozeroy", fillcolor="rgba(88, 166, 255, 0.08)"))
+    fig.add_hline(y=initial_cash, line_dash="dash", line_color="#484f58", annotation_text=f"Start ${initial_cash:,.0f}", annotation_position="bottom right", annotation_font={"color": "#8b949e", "size": 10})
+    if len(equity_df) > 0:
+        last = equity_df.iloc[-1]
+        fig.add_trace(go.Scatter(x=[last["ts"]], y=[last["equity"]], mode="markers+text", name="Current", marker={"color": "#3fb950" if last["equity"] >= initial_cash else "#f85149", "size": 10}, text=[f"${last['equity']:,.0f}"], textposition="top center", textfont={"color": "#e6edf3", "size": 11}, showlegend=False))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=320, xaxis={"showgrid": False, "zeroline": False, "color": "#484f58", "title": None}, yaxis={"showgrid": True, "gridcolor": "#21262d", "zeroline": False, "color": "#484f58", "title": None, "tickprefix": "$", "tickformat": ",.0f"}, legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1}, hovermode="x unified")
+    return fig
+
+
+def _build_strategy_returns_chart(lb_df: pd.DataFrame) -> go.Figure:
+    """Horizontal bar chart of strategy returns."""
+    fig = go.Figure()
+    if lb_df.empty or "Strategy" not in lb_df.columns:
+        fig.add_annotation(text="No strategy data yet", xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"color": "#8b949e", "size": 14})
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=350)
+        return fig
+    df = lb_df.sort_values("Return", ascending=True).tail(20)
+    colors = ["#f85149" if v < 0 else "#3fb950" for v in df["Return"]]
+    fig.add_trace(go.Bar(y=df["Strategy"], x=df["Return"], orientation="h", marker_color=colors, text=[f"{v:+.2%}" for v in df["Return"]], textposition="outside", textfont={"color": "#e6edf3", "size": 10}))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 80, "t": 0, "b": 0}, height=400, xaxis={"showgrid": True, "gridcolor": "#21262d", "zeroline": True, "zerolinecolor": "#30363d", "color": "#484f58", "title": None, "tickformat": ".0%"}, yaxis={"showgrid": False, "color": "#8b949e", "title": None})
+    return fig
+
+
+def _build_trade_timeline_chart() -> go.Figure:
+    """Bar chart of trade volumes from recent fills."""
+    fig = go.Figure()
+    raw_fills = recent_fills(limit=500)
+    if raw_fills.empty:
+        fig.add_annotation(text="No trade data yet", xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"color": "#8b949e", "size": 14})
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=250)
+        return fig
+    notional_vals = []
+    for v in raw_fills["Notional"]:
+        try:
+            notional_vals.append(float(str(v).replace("$", "").replace(",", "")))
+        except (ValueError, TypeError):
+            notional_vals.append(0.0)
+    sides = raw_fills["Side"].tolist()
+    times = pd.to_datetime(raw_fills["Trade Time"], errors="coerce")
+    valid = times.notna()
+    times = times[valid]
+    notional_vals = [notional_vals[i] for i in range(len(valid)) if valid.iloc[i]]
+    sides = [sides[i] for i in range(len(valid)) if valid.iloc[i]]
+    colors = ["#3fb950" if s == "buy" else "#f85149" for s in sides]
+    fig.add_trace(go.Bar(x=times, y=notional_vals, marker_color=colors, name="Trade Volume"))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=250, xaxis={"showgrid": False, "color": "#484f58", "title": None}, yaxis={"showgrid": True, "gridcolor": "#21262d", "zeroline": False, "color": "#484f58", "title": "Notional ($)", "tickprefix": "$"}, showlegend=False, bargap=0.05)
+    return fig
+
+
+def _build_confidence_chart(wv_df: pd.DataFrame) -> go.Figure:
+    """Bar chart of confidence by symbol from worldview data."""
+    fig = go.Figure()
+    if wv_df.empty or "confidence" not in wv_df.columns:
+        fig.add_annotation(text="No worldview data yet", xref="paper", yref="paper", x=0.5, y=0.5, showarrow=False, font={"color": "#8b949e", "size": 14})
+        fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=300)
+        return fig
+    conf_df = wv_df.groupby("symbol").agg({"confidence": "first", "sentiment": "first"}).reset_index()
+    colors = ["#3fb950" if s and "bull" in str(s).lower() else "#f85149" if s and "bear" in str(s).lower() else "#d2991d" for s in conf_df["sentiment"]]
+    fig.add_trace(go.Bar(x=conf_df["symbol"], y=conf_df["confidence"], marker_color=colors, text=[f"{v:.1%}" for v in conf_df["confidence"]], textposition="outside", textfont={"color": "#e6edf3", "size": 11}))
+    fig.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 0, "t": 0, "b": 0}, height=300, xaxis={"showgrid": False, "color": "#8b949e", "title": None}, yaxis={"showgrid": True, "gridcolor": "#21262d", "zeroline": True, "zerolinecolor": "#30363d", "color": "#484f58", "title": None, "range": [0, 1], "tickformat": ".0%"})
+    return fig
+
+
+def _load_equity_series() -> pd.DataFrame:
+    """Load full equity time series for charting."""
+    import duckdb
+    db = _DATA_STORE / "obs.duckdb"
+    if not db.exists():
+        return pd.DataFrame(columns=["ts", "equity"])
+    try:
+        with duckdb.connect(str(db), read_only=True) as con:
+            df = con.execute("SELECT ts, value AS equity FROM metrics WHERE name = 'equity' AND tags = '{\"strategy\": \"portfolio\"}' ORDER BY ts ASC").df()
+            if not df.empty:
+                df["ts"] = pd.to_datetime(df["ts"])
+            return df
+    except Exception:
+        return pd.DataFrame(columns=["ts", "equity"])
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Application UI
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -623,12 +833,13 @@ with sc5:
 st.divider()
 
 # ── Tabs ──────────────────────────────────────────────────────────────────
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
-    "🎛️ Cockpit (PM)", 
-    "🧠 Worldview (AI)", 
-    "📈 Strategy Attribution", 
-    "⚙️ Execution Health", 
-    "⚙️ Control & Config"
+tab1, tab_worldview, tab_strategies, tab_tradelog, tab_signal_intel, tab5 = st.tabs([
+    "🎯 Dashboard",
+    "🧠 Worldview",
+    "📊 Strategies",
+    "📋 Trade Log",
+    "🔍 Signal Intel",
+    "⚙️ Control",
 ])
 
 # =====================================================================
@@ -859,15 +1070,15 @@ with tab1:
 # =====================================================================
 # TAB 2: WORLDVIEW
 # =====================================================================
-with tab2:
+with tab_worldview:
     st.subheader("🧠 Cognitive AI Layer")
     st.caption("Insights from Claude 3.5 / Gemini 1.5")
-    
+
     wv_df = load_worldview()
     audit_df = load_narrative_shifts()
-    
+
     col_regime, col_audit = st.columns([1, 1])
-    
+
     with col_regime:
         st.markdown("#### Latest Context")
         if wv_df.empty:
@@ -875,13 +1086,12 @@ with tab2:
         else:
             latest = wv_df.iloc[0]
             st.metric("Global Macro Regime", latest["macro_regime"])
-            
             st.dataframe(
                 wv_df[["symbol", "theme", "sentiment", "confidence"]].head(10),
                 width="stretch",
-                hide_index=True
+                hide_index=True,
             )
-            
+
     with col_audit:
         st.markdown("#### 🚨 Narrative Shifts (Audit)")
         if audit_df.empty:
@@ -894,7 +1104,7 @@ with tab2:
 # =====================================================================
 # TAB 3: STRATEGY ATTRIBUTION
 # =====================================================================
-with tab3:
+with tab_strategies:
     st.subheader("📈 Incubator Leaderboard")
     lb_df = load_leaderboard()
     
@@ -907,7 +1117,7 @@ with tab3:
 # =====================================================================
 # TAB 4: EXECUTION HEALTH
 # =====================================================================
-with tab4:
+with tab_tradelog:
     st.subheader("📋 Trade History")
     st.caption(
         "Most recent fills across all rebalance cycles (newest first). "
@@ -933,8 +1143,99 @@ with tab4:
 
 
     # ===================================================================
-    # TAB 5: CONTROL & CONFIG
+    # TAB: SIGNAL INTELLIGENCE (decision transparency)
     # ===================================================================
+    with tab_signal_intel:
+        st.subheader("🔍 Signal Intelligence")
+        st.caption("Why decisions are made: strategy waterfall, feature values, regime context.")
+
+        import datetime as dt
+
+        from signal_engine.features.decision_trace import (
+            compute_feature_dashboard,
+            compute_strategy_waterfall,
+            get_regime_context,
+        )
+
+        symbols_present = [s for s in ("BTC/USDT", "ETH/USDT", "SOL/USDT") if p.get(s)]
+        if not symbols_present:
+            symbols_present = ["BTC/USDT"]
+        now = dt.datetime.now(dt.UTC)
+
+        # ── Regime Context ──────────────────────────────────────────────────
+        st.markdown("#### 🌐 Regime Context")
+        regime_cols = st.columns(min(len(symbols_present), 3))
+        for i, sym in enumerate(symbols_present[:3]):
+            ctx = get_regime_context(sym)
+            with regime_cols[i]:
+                regime_emoji = {"RISK_ON": "🟢", "RISK_OFF": "🔴"}.get(ctx["regime"], "🟡")
+                st.metric(f"{sym}", f"{regime_emoji} {ctx['regime']}", delta=ctx["theme"] if ctx["theme"] != "NONE" else None)
+                if ctx["shift"]:
+                    st.warning(f"🔄 Narrative shift: {ctx['shift_reason'][:80]}")
+                if ctx["summary"]:
+                    with st.expander("Narrative summary"):
+                        st.caption(ctx["summary"][:300])
+
+        st.divider()
+
+        # ── Strategy Weight Waterfall ───────────────────────────────────────
+        st.markdown("#### ⚖️ Strategy Weight Waterfall")
+        wf_symbol = st.selectbox("Symbol", symbols_present, key="wf_sym")
+        try:
+            waterfall = compute_strategy_waterfall(wf_symbol, now)
+        except Exception:
+            waterfall = {}
+        if waterfall:
+            names = sorted(waterfall, key=lambda n: abs(waterfall[n]["raw_weight"]), reverse=True)
+            if names:
+                fig_wf = go.Figure()
+                fig_wf.add_trace(go.Bar(y=names, x=[waterfall[n]["raw_weight"] for n in names], name="Raw", orientation="h", marker_color="#58a6ff"))
+                fig_wf.add_trace(go.Bar(y=names, x=[waterfall[n]["regime_weight"] for n in names], name="Regime-Adj", orientation="h", marker_color="#d2991d"))
+                fig_wf.update_layout(template="plotly_dark", paper_bgcolor="#0d1117", plot_bgcolor="#0d1117", margin={"l": 0, "r": 100, "t": 0, "b": 0}, height=max(280, len(names)*26), barmode="group", xaxis={"showgrid": True, "gridcolor": "#21262d", "zeroline": True, "zerolinecolor": "#30363d", "color": "#484f58"}, yaxis={"showgrid": False, "color": "#8b949e"}, legend={"orientation": "h", "yanchor": "bottom", "y": 1.02})
+                st.plotly_chart(fig_wf, use_container_width=True, config={"displayModeBar": False})
+                active = [(n, w["raw_weight"]) for n, w in waterfall.items() if abs(w["raw_weight"]) > 0.01]
+                if active:
+                    long_n = sum(1 for _, w in active if w > 0)
+                    st.caption(f"{len(active)} strategies active: 🟢 {long_n} long, 🔴 {len(active)-long_n} short (of {len(waterfall)})")
+                else:
+                    st.info("No strategies emitting signals — market is neutral.")
+        else:
+            st.info("No OHLCV data available. Run paper/forward trading to populate.")
+
+        st.divider()
+
+        # ── Feature Dashboard ───────────────────────────────────────────────
+        st.markdown("#### 📐 Feature Values at Decision Time")
+        feat_symbol = st.selectbox("Symbol", symbols_present, key="feat_sym")
+        try:
+            features = compute_feature_dashboard(feat_symbol, now)
+        except Exception:
+            features = {}
+        if features:
+            feat_items = [(k, v) for k, v in features.items() if v is not None]
+            if feat_items:
+                feat_cols = st.columns(min(len(feat_items), 4))
+                for i, (key, val) in enumerate(feat_items):
+                    color = "#3fb950" if (val or 0) >= 0 else "#f85149"
+                    with feat_cols[i % 4]:
+                        st.markdown(f"<div style='background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px'><small style='color:#8b949e'>{key}</small><br><span style='font-family:monospace;font-size:1.3rem;font-weight:700;color:{color}'>{val:+.4f}</span></div>", unsafe_allow_html=True)
+            else:
+                st.info("No feature values computed.")
+
+        st.divider()
+
+        # ── Narrative Shift Alerts ──────────────────────────────────────────
+        st.markdown("#### 🚨 Narrative Shift Alerts")
+        audit_df2 = load_narrative_shifts()
+        if audit_df2.empty:
+            st.info("No narrative shifts detected. LLM worldview pipeline may not have run yet.")
+        else:
+            for _, row in audit_df2.iterrows():
+                st.markdown(f"🔄 **{row['symbol']}** → **{row['theme']}**  _{row['reason']}_")
+            st.caption(f"{len(audit_df2)} most recent shifts from narrative audit log.")
+
+
+    # TAB 5: CONTROL & CONFIG
     with tab5:
         # Persistent banner state
         if "restart_banner" not in st.session_state:

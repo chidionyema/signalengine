@@ -244,3 +244,26 @@ def calculate_atr(
     return filtered.with_columns(
         _over(tr.rolling_mean(window_size=window), filtered).alias(f"atr_{window}d")
     )
+
+
+def calculate_market_regime(
+    df: pl.DataFrame, as_of: datetime.datetime, window_days: int = 200
+) -> pl.DataFrame:
+    """Structural market regime detector (Rule-based proxy for RISK_ON/OFF).
+    
+    RISK_ON: Price > SMA(window_days).
+    RISK_OFF: Price <= SMA(window_days).
+    
+    This provides a historical regime label that can be used during fitting
+    when LLM-based worldview data is unavailable for the full history.
+    """
+    filtered = _filtered_sorted(df, as_of)
+    if filtered.is_empty():
+        return filtered
+
+    sma = pl.col("close").rolling_mean(window_size=window_days)
+    regime = pl.when(pl.col("close") > sma).then(pl.lit("RISK_ON")).otherwise(pl.lit("RISK_OFF"))
+    
+    return filtered.with_columns(
+        _over(regime, filtered).alias("market_regime")
+    )

@@ -103,6 +103,7 @@ class ExecutionConfig(BaseModel):
     pre_trade_checks: list[str] = Field(default_factory=list)
     order_timeout_sec: int = 30
     retry_max: int = 3
+    rebalance_threshold_pct: float = 0.1  # NEW: Ignore rebalances < N% of equity.
 
 
 class CapitalRampConfig(BaseModel):

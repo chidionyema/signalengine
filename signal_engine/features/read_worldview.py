@@ -240,3 +240,53 @@ def regime_multiplier(regime: str) -> float:
         "RISK_OFF": RISK_OFF_MULTIPLIER,
         "NEUTRAL": NEUTRAL_MULTIPLIER,
     }.get(regime, NEUTRAL_MULTIPLIER)
+
+
+def apply_worldview_to_step_weight(weight: float, row: dict[str, Any]) -> float:
+    """Scale a strategy's step() weight by the worldview regime from the row dict.
+
+    run_forward.py attaches wv_regime to every row before calling strategy.step().
+    Strategies call this at the end of step() to make the LLM worldview pipeline
+    actually affect position sizing — without this, worldview is built at real cost
+    but ignored by trading decisions.
+
+    Defaults to NEUTRAL (multiplier 1.0) when wv_regime is missing, so strategies
+    that don't yet receive worldview data are not broken.
+    """
+    regime = str(row.get("wv_regime", "NEUTRAL"))
+    return weight * regime_multiplier(regime)
+
+
+def apply_worldview_to_target_weights(
+    targets: dict[str, float],
+    features: Any,  # pl.DataFrame with timestamp_utc column
+) -> dict[str, float]:
+    """Apply worldview regime multiplier to target_position() weights.
+
+    Reads worldview_state from DuckDB for each symbol in targets (one batch query),
+    applies regime_multiplier, and returns adjusted weights.
+
+    If worldview_state has no rows for a symbol (fresh install, no LLM pipeline run),
+    defaults to NEUTRAL → multiplier 1.0 → weight unchanged. Safe to call before
+    the worldview builder has ever run.
+
+    Catches DuckDB lock contention (multi-process/parallel tests) and falls back to
+    unmodified weights so the strategy never crashes because the worldview db is busy.
+    """
+    if not targets:
+        return {}
+    try:
+        as_of = features["timestamp_utc"].max()
+    except Exception:
+        return targets
+    try:
+        wvs = worldview_for_symbols(list(targets.keys()), as_of)
+    except Exception:
+        # Lock contention, missing db, schema migration — fall back to unmodified
+        return targets
+    return {
+        sym: weight * regime_multiplier(
+            wvs.get(sym, {}).get("wv_regime", "NEUTRAL")
+        )
+        for sym, weight in targets.items()
+    }

@@ -20,6 +20,7 @@ from signal_engine.execution.killswitch import KillSwitch
 from signal_engine.execution.pretrade import check_pre_trade
 from signal_engine.execution.venue import ExecutionVenue, Order
 from signal_engine.obs._dbio import write_with_retry
+from signal_engine.reconciliation.recon import ReconciliationState
 
 logger = logging.getLogger(__name__)
 
@@ -41,10 +42,18 @@ CREATE TABLE IF NOT EXISTS oms_ledger (
 
 
 class OMS:
-    def __init__(self, store_path: Path):
+    def __init__(
+        self,
+        store_path: Path,
+        recon_state: ReconciliationState | None = None,
+        max_recon_staleness_sec: float = 90.0,
+    ):
         store_path.mkdir(parents=True, exist_ok=True)
         self._db = store_path / "oms.duckdb"
         write_with_retry(self._db, lambda con: con.execute(_LEDGER_SCHEMA))
+
+        self._recon_state = recon_state
+        self._max_recon_staleness_sec = max_recon_staleness_sec
 
         # Async writing queue
         self._queue: queue.Queue = queue.Queue()
@@ -61,12 +70,13 @@ class OMS:
 
             try:
                 (run_id, venue, client_order_id, symbol, side, notional,
-                 max_attempts, timeout_sec, kill_switch) = task
+                 max_attempts, timeout_sec, kill_switch, bar_close_time) = task
 
                 self._execute_order_task(
                     run_id=run_id, venue=venue, client_order_id=client_order_id,
                     symbol=symbol, side=side, notional=notional, max_attempts=max_attempts,
-                    timeout_sec=timeout_sec, kill_switch=kill_switch
+                    timeout_sec=timeout_sec, kill_switch=kill_switch,
+                    bar_close_time=bar_close_time
                 )
             except Exception as e:
                 logger.error("OMS background worker error: %s", e)
@@ -85,16 +95,10 @@ class OMS:
         max_attempts: int,
         timeout_sec: int,
         kill_switch: KillSwitch | None,
+        bar_close_time: datetime.datetime | None = None,
     ) -> None:
         """Executes the venue order placement and records to duckdb."""
-        # Dedup check must use the SAME (read-write) config as the writer: DuckDB
-        # forbids two connections to one file with different configs in a single
-        # process, and async submissions overlap. Opening read_only here raced the
-        # read-write _persist() and raised "different configuration than existing
-        # connections" (not a lock error, so write_with_retry wouldn't retry it),
-        # silently dropping fills. Route the check through write_with_retry too.
-        # Persistence is idempotent (ON CONFLICT DO UPDATE), so this is only a
-        # fast-path skip — failing it is harmless.
+        # 1. Deduplication check (DuckDB)
         try:
             row = write_with_retry(
                 self._db,
@@ -108,32 +112,65 @@ class OMS:
         except Exception:
             pass
 
-        if kill_switch is not None:
-            rejected = check_pre_trade(
-                venue=venue,
-                kill_switch=kill_switch,
-                client_order_id=client_order_id,
-                symbol=symbol,
-                side=side,
-                notional=notional,
-            )
-            if rejected is not None:
-                self._persist(
-                    run_id=run_id,
-                    order=rejected,
-                    symbol=symbol,
-                    side=side,
-                    notional=notional,
-                    attempts=0,
-                    last_error="pre_trade_rejected",
+        # 2. Reconciliation Gate
+        if self._recon_state is not None:
+            last_recon = self._recon_state.last_success
+            if last_recon is None:
+                # No reconciliation has ever run — treat as stale (Halt)
+                self._persist_rejection(
+                    run_id, client_order_id, symbol, side, notional, "no_reconciliation_yet"
+                )
+                return
+            
+            staleness = (datetime.datetime.now(datetime.UTC) - last_recon).total_seconds()
+            if staleness > self._max_recon_staleness_sec:
+                logger.error(
+                    "OMS rejecting order due to stale reconciliation: staleness_sec=%.2f",
+                    staleness
+                )
+                self._persist_rejection(
+                    run_id, client_order_id, symbol, side, notional, "stale_reconciliation"
                 )
                 return
 
+        # 3. Latency Telemetry
+        if bar_close_time is not None:
+            latency = (datetime.datetime.now(datetime.UTC) - bar_close_time).total_seconds()
+            if latency > 0.5:
+                logger.warning(
+                    "High slippage latency: latency_ms=%.2f, symbol=%s",
+                    latency * 1000, symbol
+                )
+
+        # 4. Final safety gates + venue call
         attempts = 0
         last_error = ""
         order: Order | None = None
         while attempts < max_attempts:
             attempts += 1
+            
+            # Evaluate check_pre_trade (kill-switch) as late as possible.
+            if kill_switch is not None:
+                rejected = check_pre_trade(
+                    venue=venue,
+                    kill_switch=kill_switch,
+                    client_order_id=client_order_id,
+                    symbol=symbol,
+                    side=side,
+                    notional=notional,
+                )
+                if rejected is not None:
+                    self._persist(
+                        run_id=run_id,
+                        order=rejected,
+                        symbol=symbol,
+                        side=side,
+                        notional=notional,
+                        attempts=attempts,
+                        last_error="pre_trade_rejected_by_killswitch",
+                    )
+                    return
+
             try:
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
                     future = executor.submit(
@@ -178,15 +215,32 @@ class OMS:
         max_attempts: int = 3,
         timeout_sec: int = 30,
         kill_switch: KillSwitch | None = None,
+        bar_close_time: datetime.datetime | None = None,
     ) -> Order:
         """Enqueue order asynchronously to avoid blocking the hot loop."""
         self._queue.put((
             run_id, venue, client_order_id, symbol, side, notional,
-            max_attempts, timeout_sec, kill_switch
+            max_attempts, timeout_sec, kill_switch, bar_close_time
         ))
         return Order(
             client_order_id=client_order_id, symbol=symbol, side=side,
             notional=notional, status="open"
+        )
+
+    def _persist_rejection(
+        self, run_id: str, coid: str, symbol: str, side: str, notional: float, error: str
+    ):
+        order = Order(
+            client_order_id=coid, symbol=symbol, side=side, notional=notional, status="rejected"
+        )
+        self._persist(
+            run_id=run_id,
+            order=order,
+            symbol=symbol,
+            side=side,
+            notional=notional,
+            attempts=0,
+            last_error=error,
         )
 
     def _persist(

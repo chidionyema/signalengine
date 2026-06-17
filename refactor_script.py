@@ -1,5 +1,4 @@
 import re
-import os
 
 FILES = [
     "signal_engine/strategies/ts_momentum.py",
@@ -36,7 +35,7 @@ def add_methods(content, state_class_name, methods_body):
     return content + f"\n    def initial_state(self) -> {state_class_name}:\n        return {state_class_name}()\n\n{methods_body}\n"
 
 def process_file(filepath):
-    with open(filepath, "r") as f:
+    with open(filepath) as f:
         content = f.read()
     
     content = add_imports(content)

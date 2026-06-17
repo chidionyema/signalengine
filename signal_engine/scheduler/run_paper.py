@@ -45,6 +45,7 @@ from signal_engine.obs.logging import configure_logging, get_logger
 from signal_engine.obs.metrics_sink import MetricsSink
 from signal_engine.portfolio.sizing import diff_to_order, target_notional
 from signal_engine.reconciliation.recon import (
+    ReconciliationState,
     recon_halt_on_mismatch,
     run_full_reconciliation,
 )
@@ -61,6 +62,23 @@ _VOL_FLOOR = 1e-4
 # In-loop pooled fit fan-out. 1 = serial (no process-pool spin-up per cadence); the heavy
 # parallel fan-out belongs to the offline ``fit_universe`` batch, not this live loop.
 _FIT_WORKERS = 1
+
+# Once-per-process warning set for weight-bound violations (strategy_name, symbol).
+# Avoids log-spam on the hot path: each violator pair fires at most one warning.
+_weight_bound_warned: set[tuple[str, str]] = set()
+
+
+def _warn_weight_bound(strategy_name: str, symbol: str, raw_val: object) -> None:
+    """Log a once-per-(strategy, symbol) warning when target_position violates [-1, 1]."""
+    key = (strategy_name, symbol)
+    if key in _weight_bound_warned:
+        return
+    _weight_bound_warned.add(key)
+    get_logger("run_paper").warning(
+        "strategy weight outside [-1, 1]; clamping. "
+        "strategy=%s symbol=%s raw=%s",
+        strategy_name, symbol, raw_val,
+    )
 
 
 def _load_universe_frames(
@@ -197,7 +215,10 @@ def _scope_weights(
             strat = registry.get(model.strategy_name)
             target = strat.target_position(feats_prior, model.params)
             for symbol, raw_val in target.items():
-                contrib = model.weight * max(-1.0, min(1.0, float(raw_val)))
+                clamped = max(-1.0, min(1.0, float(raw_val)))
+                if clamped != float(raw_val):
+                    _warn_weight_bound(model.strategy_name, symbol, raw_val)
+                contrib = model.weight * clamped
                 net[symbol] = net.get(symbol, 0.0) + contrib
                 strategy_contrib[(model.strategy_name, symbol)] = contrib
     elif scope_frames is not None:
@@ -222,7 +243,10 @@ def _scope_weights(
             target = strat.target_position(feats, model.params)
             for symbol in net:
                 raw_val = target.get(symbol, 0.0)
-                contrib = model.weight * max(-1.0, min(1.0, float(raw_val)))
+                clamped = max(-1.0, min(1.0, float(raw_val)))
+                if clamped != float(raw_val):
+                    _warn_weight_bound(model.strategy_name, symbol, raw_val)
+                contrib = model.weight * clamped
                 net[symbol] = net.get(symbol, 0.0) + contrib
                 strategy_contrib[(model.strategy_name, symbol)] = contrib
     else:
@@ -371,6 +395,13 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
         from signal_engine.execution import select_venue
 
         live_venue = select_venue(settings.execution)
+        # DESIGN NOTE: paper and live rails use independent KillSwitch instances.
+        # This is intentional — paper is a shadow/simulation whose kill-switch
+        # reflects synthetic drawdown, while the live rail runs real risk on a
+        # real venue.  Tripping one does NOT trip the other.  If the paper
+        # kill-switch fires (e.g. synthetic DD breach), live trading continues
+        # on its own merit.  An operator who wants coupled kill-switches should
+        # wire them externally (or change this to a shared instance).
         live_ks = KillSwitch()  # separate kill-switch for live rail
     else:
         live_venue = None
@@ -386,11 +417,15 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
     venue = PaperVenue(cost_model, initial_cash=initial_cash)
     kill_switch = KillSwitch()
 
+    recon_state = ReconciliationState()
+    # Initial success to allow first tick
+    recon_state.record_success()
+
     # MetricsSink: append-only equity series per (run_id, strategy, instrument) so the
     # dashboard's Leaderboard and the promotion gate can read live paper evidence.
     metrics_sink = MetricsSink(settings.store_path)
     # OMS: audit ledger of every order submitted. Also used by the dashboard drill-down.
-    oms = OMS(settings.store_path)
+    oms = OMS(settings.store_path, recon_state=recon_state)
 
     universe = _universe()
     frames, scope_of = _load_universe_frames(universe)
@@ -465,6 +500,7 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
         side: Literal["buy", "sell"],
         notional: float,
         fill_price: float,
+        ts: datetime.datetime | None = None,
     ) -> bool:
         """Gate one order; on pass, place + fill at ``fill_price``. Returns True if filled."""
         nonlocal n_filled, n_rejected, order_seq, internal_cash
@@ -495,14 +531,15 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
             internal_cash += order.filled_notional - order.realised_cost
 
         # Persist the order to the OMS audit ledger.
-        oms._persist(
+        oms.submit(
             run_id=run_id,
-            order=order,
+            venue=venue,
+            client_order_id=coid,
             symbol=symbol,
             side=side,
             notional=notional,
-            attempts=1,
-            last_error="",
+            kill_switch=kill_switch,
+            bar_close_time=ts,
         )
         n_filled += 1
         return True
@@ -578,7 +615,7 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
             if signed == 0.0 or symbol not in bar_closes:
                 continue
             side: Literal["buy", "sell"] = "sell" if signed > 0 else "buy"
-            if _route_and_fill(symbol, side, abs(signed), bar_closes[symbol]):
+            if _route_and_fill(symbol, side, abs(signed), bar_closes[symbol], ts):
                 logger.info("Stop-loss flatten", symbol=symbol, notional=abs(signed))
                 entry_prices.pop(symbol, None)
                 sides.pop(symbol, None)
@@ -630,7 +667,7 @@ def run_paper(initial_cash: float = 10000.0) -> dict[str, Any]:
                 is_armed and any(strat in live_strategies for strat in contrib)
             )
             if not has_live_contrib:
-                if _route_and_fill(symbol, side, amount, bar_closes[symbol]):
+                if _route_and_fill(symbol, side, amount, bar_closes[symbol], ts):
                     new_signed = _current_signed(symbol)
                     if new_signed == 0.0:
                         entry_prices.pop(symbol, None)

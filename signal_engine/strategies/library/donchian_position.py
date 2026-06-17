@@ -10,6 +10,10 @@ from typing import Any
 import polars as pl
 
 from signal_engine.features.numeric import calculate_donchian_breakout
+from signal_engine.features.read_worldview import (
+    apply_worldview_to_step_weight,
+    apply_worldview_to_target_weights,
+)
 from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
@@ -69,7 +73,7 @@ class DonchianPosition(Strategy[DonchianPositionState]):
             else:
                 weight = 2.0 * (close - low) / (high - low) - 1.0
                 targets[row["symbol"]] = max(-1.0, min(1.0, weight))
-        return targets
+        return apply_worldview_to_target_weights(targets, features)
 
     def initial_state(self) -> DonchianPositionState:
         return DonchianPositionState()
@@ -94,4 +98,4 @@ class DonchianPosition(Strategy[DonchianPositionState]):
             state.highs.popleft()
             state.lows.popleft()
 
-        return weight, state
+        return apply_worldview_to_step_weight(weight, row), state

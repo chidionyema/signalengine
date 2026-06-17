@@ -10,6 +10,10 @@ from typing import Any
 import polars as pl
 
 from signal_engine.features.numeric import calculate_atr
+from signal_engine.features.read_worldview import (
+    apply_worldview_to_step_weight,
+    apply_worldview_to_target_weights,
+)
 from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
@@ -82,7 +86,7 @@ class ATRChannel(Strategy[ATRChannelState]):
                 targets[row["symbol"]] = -1.0
             else:
                 targets[row["symbol"]] = 0.0
-        return targets
+        return apply_worldview_to_target_weights(targets, features)
 
     def initial_state(self) -> ATRChannelState:
         return ATRChannelState()
@@ -112,4 +116,4 @@ class ATRChannel(Strategy[ATRChannelState]):
                     weight = -1.0
 
         state.prior_close = close
-        return weight, state
+        return apply_worldview_to_step_weight(weight, row), state

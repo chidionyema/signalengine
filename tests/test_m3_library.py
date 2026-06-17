@@ -138,3 +138,80 @@ def test_all_strategies_emit_valid_weights():  # T-LIB-RANGE
         assert isinstance(targets, dict)
         for sym, w in targets.items():
             assert -1.0 <= w <= 1.0, f"{name} emitted out-of-range weight {w} for {sym}"
+
+
+def test_strategies_consume_worldview_regime_in_step():  # T-WV-REGIME
+    """Every strategy MUST apply regime_multiplier to step() weight when wv_regime is present.
+
+    run_forward.py attaches wv_regime/wv_sentiment/wv_theme to each row_dict before
+    calling strategy.step(). Strategies that ignore this are wasting the LLM pipeline.
+
+    Proof: RISK_ON regime scales non-zero weight by 1.25, RISK_OFF by 0.75, NEUTRAL/missing
+    leaves it unchanged.  When weight is 0.0 no scaling changes it (idempotent on flat).
+    """
+    from signal_engine.features.read_worldview import RISK_OFF_MULTIPLIER, RISK_ON_MULTIPLIER
+
+    def _make_row(price: float, i: int, regime: str) -> dict[str, object]:
+        return {
+            "symbol": "BTC/USDT",
+            "timestamp_utc": datetime.datetime(2020, 6, 1) + datetime.timedelta(days=i),
+            "open": price * 0.999,
+            "high": price * 1.005,
+            "low": price * 0.995,
+            "close": price,
+            "volume": 5000.0 + i,
+            "wv_regime": regime,
+            "wv_sentiment": 0.0,
+            "wv_confidence": 0.0,
+            "wv_theme": "NONE",
+            "wv_shift": False,
+            "wv_shift_reason": "",
+            "wv_summary": "",
+            "wv_as_of": None,
+        }
+
+    for name in registry.all_names():
+        s = registry.get(name)
+
+        # Warm up with enough bars to fill every strategy's window (worst case: 50 bars for
+        # MA crossover; 60 is conservative). Use NEUTRAL regime during warmup.
+        state = s.initial_state()
+        price = 10000.0
+        for i in range(60):
+            price *= 1.0 + 0.001  # gentle uptrend
+            w, state = s.step(_make_row(price, i, "NEUTRAL"), state, s.meta.params)
+        w_neutral = w
+
+        # Re-warm from scratch for RISK_ON
+        state = s.initial_state()
+        price = 10000.0
+        for i in range(60):
+            price *= 1.0 + 0.001
+            w, state = s.step(_make_row(price, i, "RISK_ON"), state, s.meta.params)
+        w_on = w
+
+        # Re-warm for RISK_OFF
+        state = s.initial_state()
+        price = 10000.0
+        for i in range(60):
+            price *= 1.0 + 0.001
+            w, state = s.step(_make_row(price, i, "RISK_OFF"), state, s.meta.params)
+        w_off = w
+
+        # Skip if strategy always produces 0 weight (e.g. flat market, no signal)
+        if abs(w_neutral) < 1e-9:
+            continue
+
+        # Direction-aware assertions: RISK_ON amplifies, RISK_OFF dampens
+        if w_neutral > 0:
+            assert w_on > w_neutral, f"{name}: RISK_ON ({w_on:.4f}) must > NEUTRAL ({w_neutral:.4f})"
+            assert w_off < w_neutral, f"{name}: RISK_OFF ({w_off:.4f}) must < NEUTRAL ({w_neutral:.4f})"
+        else:
+            assert w_on < w_neutral, f"{name}: RISK_ON ({w_on:.4f}) must < NEUTRAL ({w_neutral:.4f}) for negative"
+            assert w_off > w_neutral, f"{name}: RISK_OFF ({w_off:.4f}) must > NEUTRAL ({w_neutral:.4f}) for negative"
+
+        # Exact multiplier ratio (tolerance for floating rounding)
+        assert abs(abs(w_on / w_neutral) - RISK_ON_MULTIPLIER) < 0.01, \
+            f"{name}: RISK_ON weight ratio {abs(w_on/w_neutral):.4f} != {RISK_ON_MULTIPLIER}"
+        assert abs(abs(w_off / w_neutral) - RISK_OFF_MULTIPLIER) < 0.01, \
+            f"{name}: RISK_OFF weight ratio {abs(w_off/w_neutral):.4f} != {RISK_OFF_MULTIPLIER}"

@@ -1,4 +1,6 @@
+import datetime
 import logging
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +56,24 @@ def reconcile_ledger(
         )
 
     return match, cash_delta, mismatches
+
+
+class ReconciliationState:
+    """Thread-safe container for the last successful reconciliation timestamp."""
+
+    def __init__(self):
+        self._last_success: datetime.datetime | None = None
+        self._lock = threading.Lock()
+
+    def record_success(self, ts: datetime.datetime | None = None):
+        """Update the last success timestamp (defaults to now)."""
+        with self._lock:
+            self._last_success = ts or datetime.datetime.now(datetime.UTC)
+
+    @property
+    def last_success(self) -> datetime.datetime | None:
+        with self._lock:
+            return self._last_success
 
 
 def reconcile_costs(

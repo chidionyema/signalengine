@@ -1,0 +1,13 @@
+{
+  "name": "signal-engine-data",
+  "spec": {
+    "storageClassName": "ssd",
+    "storageSize": 5120
+  },
+  "mounts": [
+    {
+      "containerMountPath": "/app/data_store",
+      "volumeMountPath": "/"
+    }
+  ]
+}

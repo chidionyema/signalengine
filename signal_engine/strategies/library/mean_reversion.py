@@ -11,6 +11,10 @@ from typing import Any
 import polars as pl
 
 from signal_engine.features.numeric import calculate_zscore
+from signal_engine.features.read_worldview import (
+    apply_worldview_to_step_weight,
+    apply_worldview_to_target_weights,
+)
 from signal_engine.strategies.base import Strategy, StrategyMeta
 from signal_engine.strategies.registry import register
 
@@ -60,7 +64,7 @@ class MeanReversion(Strategy[MeanReversionState]):
             else:
                 # Fade: short when stretched up (z>0), long when stretched down (z<0).
                 targets[row["symbol"]] = max(-1.0, min(1.0, -z / (2.0 * entry_z)))
-        return targets
+        return apply_worldview_to_target_weights(targets, features)
 
     def initial_state(self) -> MeanReversionState:
         return MeanReversionState()
@@ -88,4 +92,4 @@ class MeanReversion(Strategy[MeanReversionState]):
                 if abs(z) >= entry_z:
                     weight = max(-1.0, min(1.0, -z / (2.0 * entry_z)))
 
-        return weight, state
+        return apply_worldview_to_step_weight(weight, row), state

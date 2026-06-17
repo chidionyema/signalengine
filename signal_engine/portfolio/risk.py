@@ -19,6 +19,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.cluster.hierarchy import leaves_list, linkage
+from scipy.spatial.distance import squareform
+from sklearn.covariance import LedoitWolf
 
 # Annualisation factor for daily crypto (matches validation.metrics.ANN_FACTOR convention).
 _TRADING_DAYS = 365.25
@@ -62,6 +65,41 @@ def detect_duplicates(
     return sorted(out, key=lambda t: t[2], reverse=True)
 
 
+def _get_hrp_weights(cov: np.ndarray) -> np.ndarray:
+    """Hierarchical Risk Parity (HRP) weight allocation (López de Prado, 2016)."""
+    std = np.sqrt(np.diag(cov))
+    corr = cov / np.outer(std, std)
+    corr = np.nan_to_num(corr, nan=0.0)
+    corr = np.clip(corr, -1.0, 1.0)
+    dist = np.sqrt(np.clip(0.5 * (1.0 - corr), 0.0, 1.0))
+    link = linkage(squareform(dist, checks=False), method="single")
+    sort_ix = leaves_list(link)
+    weights = np.ones(len(cov))
+    items = [sort_ix.tolist()]
+    while items:
+        items = [
+            i[j:k] for i in items
+            for j, k in ((0, len(i) // 2), (len(i) // 2, len(i)))
+            if len(i) > 1
+        ]
+        for i in range(0, len(items), 2):
+            left, right = items[i], items[i + 1]
+            def cluster_var(c: np.ndarray) -> float:
+                ivp = 1.0 / np.diag(c)
+                ivp /= ivp.sum()
+                return float(ivp @ c @ ivp)
+            v_l, v_r = cluster_var(cov[np.ix_(left, left)]), cluster_var(cov[np.ix_(right, right)])
+            # Guard: zero-variance clusters (identical returns) produce 0/0 → NaN.
+            # When sum is effectively zero, the split is uninformative — equal weight.
+            if v_l + v_r < 1e-15:
+                alpha = 0.5
+            else:
+                alpha = 1.0 - v_l / (v_l + v_r)
+            weights[left] *= alpha
+            weights[right] *= (1.0 - alpha)
+    return weights
+
+
 def correlation_combine(
     strategy_returns: dict[str, list[float]],
     *,
@@ -91,44 +129,17 @@ def correlation_combine(
 
     mat = np.array([strategy_returns[n] for n in names], dtype=float).T  # shape (n_obs, n_strats)
 
-    # 1. Risk-parity baseline: inverse-vol weights.
-    # Strategies with extremely low volatility (flat) should get 0 weight, not infinite weight.
-    vol = _ann_vol(mat)
-    # Floor to prevent division by absolute zero, but if vol is at our floor, treat it as dead.
-    inv_vol = np.where(vol <= 1e-8, 0.0, 1.0 / vol)
-    if inv_vol.sum() == 0.0:
-        # If all strategies are flat, return 0 weights.
-        return CombineResult(
-            weights={n: 0.0 for n in names},
-            gross=0.0,
-            realised_vol=0.0,
-            duplicate_pairs=detect_duplicates(strategy_returns, threshold=dup_threshold),
-        )
-    base = inv_vol / inv_vol.sum()
-
-    # 2. Correlation de-dup. A strategy's "redundancy" = sum of its absolute correlations to others
-    #    (including 1.0 with itself). Dividing by it splits weight across a correlated cluster, so
-    #    two identical strategies end up sharing what a single strategy would have held.
+    # 1. Base weights using Hierarchical Risk Parity (HRP).
     if len(names) > 1:
-        corr = np.corrcoef(mat.T)
-        corr = np.nan_to_num(corr, nan=0.0)
-        redundancy = np.abs(corr).sum(axis=1)  # >=1 (self term); larger => more duplicated
-        # Protect against division by zero if redundancy is somehow 0.
-        adj = np.where(redundancy > 0, base / redundancy, 0.0)
+        # Shrink the covariance matrix first for better stability
+        cov = LedoitWolf(assume_centered=False).fit(mat).covariance_
+        adj = _get_hrp_weights(cov)
     else:
-        adj = base
+        # Single strategy fallback: 100% gross weight (unit-gross)
+        adj = np.array([1.0])
+        cov = np.array([[mat.var(ddof=1)]])
 
-    if adj.sum() == 0.0:
-        return CombineResult(
-            weights={n: 0.0 for n in names},
-            gross=0.0,
-            realised_vol=0.0,
-            duplicate_pairs=detect_duplicates(strategy_returns, threshold=dup_threshold),
-        )
-    adj = adj / adj.sum()  # renormalise to a gross of 1 before vol targeting
-
-    # 3. Vol target. Scale the unit-gross book so its realised annualised vol == target_vol.
-    cov = np.cov(mat, rowvar=False, ddof=1) if len(names) > 1 else np.array([[mat.var(ddof=1)]])
+    # 2. Vol target. Scale the unit-gross HRP book so its realised annualised vol == target_vol.
     port_var = float(adj @ np.atleast_2d(cov) @ adj)
     realised_vol = float(np.sqrt(max(port_var, 0.0)) * np.sqrt(_TRADING_DAYS))
     scale = target_vol / realised_vol if realised_vol > 0 else 1.0

@@ -1,7 +1,7 @@
 import re
 
 for filename in ["signal_engine/strategies/library/bollinger_breakout.py", "signal_engine/strategies/library/mean_reversion.py"]:
-    with open(filename, "r") as f:
+    with open(filename) as f:
         content = f.read()
         
     if "bollinger_breakout.py" in filename:
