@@ -116,21 +116,18 @@ def parse_counts(merged_output: str) -> tuple[int, int]:
 
 
 def main() -> int:
-    KEY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    RECEIPTS_DIR.mkdir(parents=True, exist_ok=True)
-
-    signer = HmacSigner(HmacSigner.load_or_create_key(KEY_PATH))
-    chain = ReceiptChain(signer, agent_id="signal-engine-pipeline")
+    from popdd_agent import PopddAgent
+    agent = PopddAgent.at_path(ROOT)
 
     tests_to_run = _existing_tests()
     if not tests_to_run:
         print("ERROR: no critical test files found on disk; aborting.", file=sys.stderr)
         return 2
 
-    chain.append(
+    agent.sign_generic(
         action="test-run:start",
         target="signalengine:critical-tests",
-        proof={"verdict": "STARTED", "files": tests_to_run},
+        verdict="STARTED", files=tests_to_run,
     )
 
     print(f"Running {len(tests_to_run)} critical test files...")
@@ -153,29 +150,20 @@ def main() -> int:
         sys.stderr.write(_strip_ansi(result.stderr))
 
     verdict = "PASS" if result.returncode == 0 and failed == 0 else "FAIL"
-    chain.append(
-        action="test-run:complete",
-        target="signalengine:critical-tests",
-        proof={
-            "verdict": verdict,
-            "passed": passed,
-            "failed": failed,
-            "exitCode": result.returncode,
-        },
+    agent.sign_test_run(
+        "signalengine:critical-tests",
+        verdict=verdict, passed=passed, failed=failed, exit_code=result.returncode,
     )
 
-    verify = chain.verify()
-    chain_path = RECEIPTS_DIR / f"signalengine-test-{result.returncode}.jsonl"
-    chain.save(chain_path)
+    verify = agent.verify_chain()
 
     print(f"\n{'=' * 60}")
     print("  Signal Engine POPDD Run Complete")
     print(f"{'=' * 60}")
     print(f"  Test verdict:  {verdict} ({passed} passed, {failed} failed)")
-    print(f"  Chain valid:   {verify.valid}")
-    print(f"  Chain path:    {chain_path}")
+    print(f"  Chain valid:   {verify['valid']}")
     print(f"{'=' * 60}\n")
-    return 0 if verify.valid and verdict == "PASS" else 1
+    return 0 if verify['valid'] and verdict == "PASS" else 1
 
 
 if __name__ == "__main__":

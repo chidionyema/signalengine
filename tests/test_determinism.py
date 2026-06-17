@@ -18,6 +18,7 @@ import datetime
 import hashlib
 
 import numpy as np
+import pytest
 import polars as pl
 
 from signal_engine.config import get_settings
@@ -72,6 +73,7 @@ def _run_core_hash() -> tuple[str, list[float]]:
     return digest, res.oos_returns
 
 
+@pytest.mark.slow
 def test_determinism():
     hash1, returns1 = _run_core_hash()
     hash2, _ = _run_core_hash()

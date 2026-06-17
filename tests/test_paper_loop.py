@@ -19,6 +19,7 @@ is required (the loop's plumbing, not the strategy search, is under test).
 from __future__ import annotations
 
 import datetime
+from typing import cast
 
 import polars as pl
 import pytest
@@ -105,6 +106,7 @@ def _shrink_validation(s) -> None:  # noqa: ANN001 - settings object
 # ---------------------------------------------------------------------------
 # 1. run_paper produces a persistent book with the full documented result shape.
 # ---------------------------------------------------------------------------
+@pytest.mark.slow
 def test_run_paper_persistent_book(restore_settings) -> None:
     s = get_settings()
     s.universe.instruments = ["BTC/USDT"]
@@ -241,3 +243,110 @@ def test_paper_venue_short_mark_to_market() -> None:
     venue.place_order("s2", "BTC/USDT", "buy", 1_100.0)
     venue.process_fills("BTC/USDT", price=110.0, volatility=1e-4)
     assert venue.realised_pnl < 0.0
+
+
+# ---------------------------------------------------------------------------
+# 5. Pre-computed feature panels match bar-at-a-time computation (no-lookahead).
+# ---------------------------------------------------------------------------
+def test_precomputed_features_match_bar_at_a_time() -> None:
+    """Prove the Phase 4 optimization is safe: pre-computed panel features filtered < ts
+    produce the exact same feature values as computing features from scratch on < ts data.
+
+    Since target_position is a pure deterministic function of the features DataFrame
+    (aside from worldview DB reads which are an orthogonal concern), identical feature
+    columns imply identical target weights — there is no need to pay the worldview DB
+    cost for this proof.
+
+    Proof ID: T-PRECOMPUTE-EQUIV
+    """
+    import numpy as np
+
+    registry.load_library()
+
+    # Build a multi-symbol panel with distinct price paths.
+    rng = np.random.default_rng(99)
+    n_bars = 40
+    symbols = ["A/USDT", "B/USDT"]
+    base = datetime.datetime(2022, 1, 1)
+    rows = []
+    for sym in symbols:
+        price = 100.0
+        for i in range(n_bars):
+            price *= 1.0 + rng.normal(0, 0.02)
+            rows.append({
+                "symbol": sym,
+                "timestamp_utc": base + datetime.timedelta(days=i),
+                "open": price * 0.999,
+                "high": price * 1.005,
+                "low": price * 0.995,
+                "close": price,
+                "volume": 1000.0 + i,
+                "source": "synthetic",
+                "as_of": base + datetime.timedelta(days=i + 1),
+            })
+    panel = pl.DataFrame(rows).sort("timestamp_utc")
+    as_of_max = cast(datetime.datetime, panel["timestamp_utc"].max())
+
+    # Test strategies covering each primitive family (one per family is sufficient —
+    # the pre-compute optimization is primitive-level, not strategy-level).
+    sample_names = ["ts_momentum", "macd_trend", "rsi_reversal", "donchian_breakout"]
+    for name in sample_names:
+        strat = registry.get(name)
+
+        # Path A: pre-computed features (Phase 4 optimization).
+        feats_pre = strat.features(panel, as_of=as_of_max)
+
+        # Identify feature columns (non-OHLCV columns added by the strategy).
+        ohlcv_cols = {"symbol", "timestamp_utc", "open", "high", "low", "close",
+                      "volume", "source", "as_of"}
+        feature_cols = [c for c in feats_pre.columns if c not in ohlcv_cols]
+        if not feature_cols:
+            continue
+
+        # Test every 5th bar from index 10 onward.
+        timestamps = sorted(panel["timestamp_utc"].unique().to_list())
+        min_idx = 10
+        if len(timestamps) <= min_idx:
+            continue
+
+        for idx in range(min_idx, len(timestamps), 5):
+            ts = timestamps[idx]
+
+            # Path B: bar-at-a-time — filter data first, then compute features.
+            data_prior = panel.filter(pl.col("timestamp_utc") < ts)
+            if data_prior.is_empty():
+                continue
+            feats_bar = strat.features(
+                data_prior, as_of=cast(datetime.datetime, data_prior["timestamp_utc"].max())
+            )
+
+            # Path A equivalent: pre-computed features filtered strictly < ts.
+            feats_pre_filt = feats_pre.filter(pl.col("timestamp_utc") < ts)
+
+            # Every feature column value must be bit-identical at every (symbol, timestamp).
+            for col in feature_cols:
+                pre_vals = feats_pre_filt.select(
+                    ["symbol", "timestamp_utc", col]
+                ).sort(["symbol", "timestamp_utc"])
+                bar_vals = feats_bar.select(
+                    ["symbol", "timestamp_utc", col]
+                ).sort(["symbol", "timestamp_utc"])
+
+                assert pre_vals.height == bar_vals.height, (
+                    f"{name} col={col} @ bar {idx}: row count mismatch "
+                    f"({pre_vals.height} vs {bar_vals.height})"
+                )
+
+                pre_arr = pre_vals[col].to_list()
+                bar_arr = bar_vals[col].to_list()
+                for i, (pv, bv) in enumerate(zip(pre_arr, bar_arr, strict=True)):
+                    if pv is None and bv is None:
+                        continue
+                    if pv is None or bv is None:
+                        raise AssertionError(
+                            f"{name} col={col} @ bar {idx} row {i}: null mismatch {pv} vs {bv}"
+                        )
+                    assert float(pv) == pytest.approx(float(bv), abs=1e-12), (
+                        f"{name} col={col} @ bar {idx} row {i}: "
+                        f"{pv} != {bv}"
+                    )

@@ -62,6 +62,7 @@ def restore_settings():
     s.universe.equities = saved_equities
 
 
+@pytest.mark.slow
 def test_c9_one_signal_per_instrument(restore_settings, monkeypatch):
     """T-C9-1SIG: at least one Signal per instrument in the universe."""
     s = get_settings()
@@ -91,6 +92,7 @@ def test_c9_combined_gross_within_caps():
     assert res.gross <= 2.0 + 1e-9
 
 
+@pytest.mark.slow
 def test_c9_no_lookahead(monkeypatch, restore_settings):
     """T-C9-LOOK: a past decision is unchanged when future data is appended to the store."""
     s = get_settings()
@@ -141,6 +143,7 @@ def test_c9_no_lookahead(monkeypatch, restore_settings):
         )
 
 
+@pytest.mark.slow
 def test_c9_experimental_sizing(restore_settings, monkeypatch):
     """T-C9-EXP: every emitted signal is status=experimental with size=0.0."""
     s = get_settings()

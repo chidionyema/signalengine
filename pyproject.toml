@@ -23,7 +23,10 @@ dependencies = [
     "rich>=15.0.0",
     "streamlit>=1.58.0",
     "plotly>=6.8.0",
-    "fastapi>=0.137.0",
+    "lux-popdd @ file:///Users/chidionyema/Documents/code/popdd-py",
+    "scikit-learn>=1.4.0",
+    "xgboost>=3.2.0",
+    "pytest-xdist>=3.8.0",
 ]
 
 [project.scripts]
@@ -45,6 +48,9 @@ package = true
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.metadata]
+allow-direct-references = true
+
 [tool.hatch.build.targets.wheel]
 packages = ["signal_engine"]
 
@@ -64,4 +70,5 @@ packages = ["signal_engine"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "-q"
+addopts = "-q --ignore-glob=*.md -m \"not slow\""
+markers = ["slow: marks tests that are slow (>30s) — run separately with pytest -m slow"]
