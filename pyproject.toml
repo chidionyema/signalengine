@@ -23,7 +23,7 @@ dependencies = [
     "rich>=15.0.0",
     "streamlit>=1.58.0",
     "plotly>=6.8.0",
-    "lux-popdd @ file:///Users/chidionyema/Documents/code/popdd-py",
+    "lux-popdd @ git+https://github.com/chidionyema/lux-popdd",
     "scikit-learn>=1.4.0",
     "xgboost>=3.2.0",
     "pytest-xdist>=3.8.0",
